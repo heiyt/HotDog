@@ -130,6 +130,12 @@ fn serve(listener: TcpListener) {
         assert_eq!(create["type"], "session.create");
         assert_eq!(create["session"]["model"], "1.2.6.1");
         let audio = &create["session"]["audio"];
+        let voice = if call <= 4 {
+            "zh_male_m191_uranus_bigtts"
+        } else {
+            "zh_female_xiaohe_uranus_bigtts"
+        };
+        assert_eq!(audio["output"]["voice"], voice);
         assert_eq!(audio["input"]["format"], json!({"type":"pcm","rate":16000}));
         assert_eq!(
             audio["output"]["format"],

@@ -522,6 +522,9 @@ function voiceEngineSettings(){
  if(window.HotDogAndroid)$('startTitle').textContent='打开热狗进入语音页，开机时通知我'
  $('engineChoice').hidden=false
  choice.value=usingSeed()?'seeduplex':'classic'
+ const voice=$('seedVoice')
+ voice.replaceChildren(...data.seedVoices.map(([id,label])=>new Option(label,id)))
+ voice.value=data.voice.seedVoice
  key.value='';delete key.dataset.remove
  function refresh(){
   const seed=choice.value==='seeduplex'
@@ -660,6 +663,7 @@ $('config').onsubmit=async e=>{
   const prefs={waitSeconds:Number($('waitSeconds').value),pauseMs:Math.round(1000*Number($('pauseSeconds').value)),wakeWord:$('wakeWord').value.trim(),interrupt:$('bargeIn').checked,sensitivity:Number($('sensitivity').value)}
   if(desktopAudio){
    prefs.engine=$('voiceEngine').value
+   prefs.seedVoice=$('seedVoice').value
    prefs.startVoice=prefs.engine==='seeduplex'&&$('startVoice').checked
    prefs.seedWord=prefs.engine==='seeduplex'?$('seedWord').value.trim():data.voice.seedWord
    const key=$('seeduplexkey')

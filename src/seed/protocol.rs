@@ -99,12 +99,12 @@ fn problem(code: u64) -> String {
     }
 }
 
-fn create(prompt: &str) -> Value {
+fn create(prompt: &str, voice: &str) -> Value {
     json!({"type":"session.create","session":{
         "model":"1.2.6.1","instructions":prompt,
         "audio":{"input":{"format":{"type":"pcm","rate":16000}},
              "output":{"format":{"type":"pcm_s16le","rate":24000},
-                       "voice":"zh_female_vv_uranus_bigtts"}}}})
+                       "voice":voice}}}})
 }
 
 // Tungstenite retains partially written frames on WouldBlock. Never resubmit
@@ -132,7 +132,7 @@ pub(super) fn call(
     local: &mut impl Peer,
     #[cfg(test)] mock: Option<SocketAddr>,
 ) -> Result<()> {
-    let (key, prompt) = app.seed_config()?;
+    let (key, prompt, voice) = app.seed_session()?;
     let mut cloud = connect(
         &key,
         #[cfg(test)]
@@ -143,7 +143,7 @@ pub(super) fn call(
     if local.incoming()?.is_some() || app.quit.load(Ordering::Relaxed) {
         return Ok(());
     }
-    send(&mut cloud, create(&prompt))?;
+    send(&mut cloud, create(&prompt, &voice))?;
     let result = relay(app, local, &mut cloud);
     if cloud.can_write() && send(&mut cloud, json!({"type":"session.close"})).is_ok() {
         let end = Instant::now() + Duration::from_millis(650);

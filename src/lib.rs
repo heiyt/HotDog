@@ -111,6 +111,7 @@ impl App {
         let mut v = json!(d);
         let p = &d.services;
         v["asrTimeoutSeconds"] = json!(providers::asr_limits(&p.asr));
+        v["seedVoices"] = json!(state::SEED_VOICES);
         v["keyed"] = json!({
             "chat": !p.chat.key.is_empty(),
             "asr": !p.asr.key.is_empty(),
@@ -316,6 +317,9 @@ impl App {
                 if let Some(conf) = v.get("voice") {
                     next.voice =
                         serde_json::from_value(conf.clone()).map_err(|_| "请检查语音对话设置")?;
+                    if conf.get("seedVoice").is_none() {
+                        next.voice.seed_voice.clone_from(&st.data.voice.seed_voice);
+                    }
                     next.voice.validate()?;
                 }
                 next.name = field(v, "name")?.to_owned();

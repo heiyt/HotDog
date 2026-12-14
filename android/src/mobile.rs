@@ -167,7 +167,8 @@ mod tests {
     fn phone_call_with_local_provider() {
         let dir = std::env::temp_dir().join(hotdog::token());
         let app = App::new(&dir).unwrap();
-        let config = json!({"name":"热狗","persona":"温柔一点","voice":{"engine":"seeduplex"},
+        let config = json!({"name":"热狗","persona":"温柔一点",
+           "voice":{"engine":"seeduplex","seedVoice":"zh_male_taocheng_uranus_bigtts"},
            "services":{"seeduplex":{"key":"TEST-ONLY"}}});
         app.dispatch("/api/settings", &serde_json::to_vec(&config).unwrap())
             .unwrap();
@@ -183,7 +184,12 @@ mod tests {
         let read = |ws: &mut tungstenite::WebSocket<_>| -> Value {
             serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap()
         };
-        assert_eq!(read(&mut ws)["type"], "session.create");
+        let create = read(&mut ws);
+        assert_eq!(create["type"], "session.create");
+        assert_eq!(
+            create["session"]["audio"]["output"]["voice"],
+            "zh_male_taocheng_uranus_bigtts"
+        );
         protocol::send(&mut ws, json!({"type":"session.created"})).unwrap();
         let mut got = vec![];
         let wait = |client: &mut Phone, kind: &str, got: &mut Vec<Value>| {

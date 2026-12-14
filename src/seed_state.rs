@@ -81,6 +81,10 @@ impl App {
     /// Only the local transport receives the first tuple element. Never
     /// serialize this tuple to the browser or include it in diagnostics.
     pub fn seed_config(&self) -> Result<(String, String)> {
+        self.seed_session().map(|(key, prompt, _)| (key, prompt))
+    }
+
+    pub fn seed_session(&self) -> Result<(String, String, String)> {
         let store = self.store.lock().unwrap();
         let data = &store.data;
         if data.voice.engine != "seeduplex" {
@@ -90,7 +94,11 @@ impl App {
         if key.is_empty() {
             return Err("请在语音设置中填写 Seeduplex API Key 并保存".into());
         }
-        Ok((key.clone(), instructions(data)))
+        Ok((
+            key.clone(),
+            instructions(data),
+            data.voice.seed_voice.clone(),
+        ))
     }
 
     /// Commit finalized transcripts once per turn. The transport supplies
@@ -177,6 +185,25 @@ mod tests {
         #[cfg(target_os = "linux")]
         fs::remove_file(dir.join("credentials.key")).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn seed_voice_defaults_validates_and_survives_legacy_updates() {
+        with_app(Some("TEST-ONLY-SEED"), |app| {
+            let mut cfg = configured(app);
+            assert_eq!(app.seed_session().unwrap().2, "zh_female_vv_uranus_bigtts");
+            for &(id, _) in crate::state::SEED_VOICES {
+                cfg["voice"]["seedVoice"] = json!(id);
+                app.api("/api/settings", &cfg).unwrap();
+                assert_eq!(app.seed_session().unwrap().2, id);
+            }
+            let selected = app.seed_session().unwrap().2;
+            cfg["voice"]["seedVoice"] = json!("invalid");
+            assert!(app.api("/api/settings", &cfg).is_err());
+            cfg["voice"].as_object_mut().unwrap().remove("seedVoice");
+            app.api("/api/settings", &cfg).unwrap();
+            assert_eq!(app.seed_session().unwrap().2, selected);
+        });
     }
 
     #[test]

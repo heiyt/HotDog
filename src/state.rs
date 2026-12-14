@@ -114,12 +114,20 @@ fn legacy_intensity() -> u8 {
     55
 }
 
+pub const SEED_VOICES: &[(&str, &str)] = &[
+    ("zh_female_vv_uranus_bigtts", "Vivi · 女声（默认）"),
+    ("zh_female_xiaohe_uranus_bigtts", "小何 · 女声"),
+    ("zh_male_m191_uranus_bigtts", "云舟 · 男声"),
+    ("zh_male_taocheng_uranus_bigtts", "小天 · 男声"),
+];
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VoiceSettings {
     pub engine: String,
     pub start_voice: bool,
     pub seed_word: Option<String>,
+    pub seed_voice: String,
     pub wait_seconds: u16,
     pub pause_ms: u16,
     pub wake_word: String,
@@ -132,6 +140,7 @@ impl Default for VoiceSettings {
             engine: "classic".into(),
             start_voice: false,
             seed_word: None,
+            seed_voice: SEED_VOICES[0].0.into(),
             wait_seconds: 25,
             pause_ms: 1300,
             wake_word: String::new(),
@@ -144,6 +153,9 @@ impl VoiceSettings {
     pub fn validate(&mut self) -> Result<()> {
         if self.engine != "seeduplex" {
             self.start_voice = false;
+        }
+        if !SEED_VOICES.iter().any(|(id, _)| *id == self.seed_voice) {
+            return Err("请选择有效的豆包音色".into());
         }
         if let Some(word) = &self.seed_word {
             if !word.is_empty() && !(2..=8).contains(&word.chars().count()) {
