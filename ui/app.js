@@ -131,7 +131,8 @@ function show(d){
  updateMode()
  if(d.keyError!==undefined)unreadableKeys=d.keyError
  if(d.keyError)toast('无法解密原有密钥。请检查账户和文件权限后重启，或在设置中重新填写。')
- $('brand').textContent='热狗';$('hello').textContent='嗨，我是'+d.name
+ $('brand').textContent=$('brand').title=d.name||'热狗'
+ $('hello').textContent='嗨，我是'+d.name
  $('input').placeholder='和'+d.name+'说点什么…'
  $('intro').textContent=online?'今天想聊点什么？':'试试下面的对话，或在设置里连接你的模型。'
  $('suggest').firstChild.textContent='你好，'+d.name
