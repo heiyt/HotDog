@@ -30,7 +30,13 @@ def launch(mode="manual"):
         try:runpy.run_path(str(Path(__file__).resolve().parents[1]/"ui/phosh.py"))
         except SystemExit:pass
     app.connect.call_args.args[1](app)
+    web.WebsitePolicies.assert_called_once_with(autoplay=web.AutoplayPolicy.ALLOW)
+    web.WebView.assert_called_once_with(website_policies=web.WebsitePolicies.return_value)
     handlers={c.args[0]:c.args[1] for c in view.connect.call_args_list}
+    decision=MagicMock()
+    decision.get_navigation_action().get_request().get_uri.return_value="https://example.org/"
+    assert handlers["decide-policy"](view,decision,web.PolicyDecisionType.NAVIGATION_ACTION)
+    decision.ignore.assert_called_once()
     reset=next(c.args[1] for c in view.get_user_content_manager().connect.call_args_list
                if c.args[0].endswith("::resetHotDogMic"))
     def ask(response=None,**opts):

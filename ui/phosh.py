@@ -19,7 +19,10 @@ def activate(application):
         return
     win = Gtk.ApplicationWindow(application=application, title="热狗")
     win.set_default_size(480, 720)
-    view = WebKit.WebView()
+    # TTS arrives asynchronously after the initiating gesture has expired.
+    # WebKitGTK also checks the website policy even with the gesture setting off.
+    policies = WebKit.WebsitePolicies(autoplay=WebKit.AutoplayPolicy.ALLOW)
+    view = WebKit.WebView(website_policies=policies)
     view.mic_allowed = login or (grant.is_file() and not grant.is_symlink())
     def reset_mic(manager, message):
         if view.get_uri() != home:
