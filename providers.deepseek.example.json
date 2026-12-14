@@ -1,0 +1,18 @@
+{
+  "chat": {
+    "url": "https://api.deepseek.com/chat/completions",
+    "model": "deepseek-flash",
+    "key": ""
+  },
+  "asr": {
+    "url": "",
+    "model": "",
+    "key": ""
+  },
+  "tts": {
+    "url": "",
+    "model": "",
+    "voice": "",
+    "key": ""
+  }
+}

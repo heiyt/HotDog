@@ -1,0 +1,107 @@
+<svg id="puppy" viewBox="0 0 320 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="热狗，平静的小狗" data-look="calm" fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <defs>
+  <radialGradient id="pFur" cx=".44" cy=".26" r=".79">
+   <stop stop-color="#ffda90"/><stop offset=".55" stop-color="#ffb65c"/><stop offset=".89" stop-color="#f5974e"/><stop offset="1" stop-color="#d9713b"/>
+  </radialGradient>
+  <linearGradient id="pEar" x2=".26" y2="1">
+   <stop stop-color="#df8949"/><stop offset=".51" stop-color="#c26a36"/><stop offset="1" stop-color="#91422a"/>
+  </linearGradient>
+  <linearGradient id="pMilk" x2=".1" y2="1">
+   <stop stop-color="#fffdf1"/><stop offset=".7" stop-color="#fff4dc"/><stop offset="1" stop-color="#ffdbac"/>
+  </linearGradient>
+  <linearGradient id="pSilk" x2=".55" y2="1">
+   <stop stop-color="#bda3ff"/><stop offset=".6" stop-color="#8962ed"/><stop offset="1" stop-color="#6341c1"/>
+  </linearGradient>
+  <linearGradient id="pBrown" x2=".15" y2="1">
+   <stop stop-color="#663a30"/><stop offset=".52" stop-color="#311d26"/><stop offset="1" stop-color="#51282a"/>
+  </linearGradient>
+  <radialGradient id="pBlush"><stop stop-color="#ff7876"/><stop offset="1" stop-color="#ff927e" stop-opacity="0"/></radialGradient>
+  <path id="pStar" d="M0-13Q2-2 12 0Q2 2 0 13Q-2 2-12 0Q-2-2 0-13"/>
+  <path id="pHeart" d="M0 11C-5 7-15 1-12-7Q-8-15 0-7Q8-15 12-7C15 1 5 7 0 11"/>
+  <g id="pPaw">
+   <path d="M79 277C77 264 86 250 102 249C123 247 138 263 133 279C131 289 117 288 104 288Q80 289 79 277Z" fill="url(#pMilk)" stroke="#84472f" stroke-width="4"/>
+   <path d="M95 286Q91 278 96 273M113 286Q110 279 113 273" stroke="#d39668" stroke-width="3"/>
+  </g>
+  <g id="pEarShape">
+   <path d="M110 72C88 50 59 71 43 96C27 118 23 151 40 164C57 177 75 151 81 123C86 98 90 88 110 72Z" fill="url(#pEar)" stroke="#703b2b" stroke-width="4.5"/>
+   <path d="M42 125Q47 97 74 82" stroke="#ffbf79" stroke-width="6" opacity=".65"/>
+   <path d="M48 154Q59 154 68 129" stroke="#813b26" stroke-width="5" opacity=".6"/>
+  </g>
+  <g id="pRoundEye">
+   <ellipse rx="14" ry="17" fill="url(#pBrown)"/>
+   <path d="M-8 9Q0 16 8 9Q1 20-8 9" fill="#ac653d"/>
+   <circle cx="-4.5" cy="-6.5" r="5" fill="white"/>
+   <circle cx="5" cy="3" r="2.2" fill="#fff4de"/>
+  </g>
+  <g id="pClosedEye" stroke="#492728" stroke-width="6"><path d="M-12-1Q0 8 12-1"/></g>
+  <g id="pSmileEye" stroke="#492728" stroke-width="6"><path d="M-13 4Q-1-14 13 4"/></g>
+  <g id="pWinkEye" stroke="#492728" stroke-width="6"><path d="M11-8L-9 0L11 6"/></g>
+  <g id="pSadEye"><use href="#pRoundEye"/><path d="M-10 10Q0 4 10 10Q0 20-10 10" fill="#96d5fc"/><circle cx="-5" cy="10" r="2" fill="#fff"/></g>
+  <g id="pSweetEye"><use href="#pRoundEye"/><use href="#pHeart" transform="scale(.66)" fill="#ff8ba8"/></g>
+  <g id="pDullEye" stroke="#47272a" stroke-width="5"><path d="M-13-3H13M-7-2C-7 12 7 12 7-2" fill="#47272a"/></g>
+  <g id="pBigEye"><ellipse rx="17.5" ry="20" fill="#fff" stroke="#743c2e" stroke-width="2.5"/><use href="#pRoundEye" transform="scale(.72)"/></g>
+  <g id="pGrumpyEye"><path d="M-12-10L12-1C12 20-15 20-12-10" fill="url(#pBrown)"/><circle cx="-4" cy="-1" r="3.2" fill="#fff"/></g>
+ </defs>
+ <g class="pDefault">
+ <ellipse cx="160" cy="283" rx="109" ry="13" fill="#7c58b9" opacity=".16"/>
+ <g id="pTail">
+  <path d="M207 263Q237 251 243 224C250 199 279 190 284 211C290 235 266 272 227 278Z" fill="url(#pFur)" stroke="#82432b" stroke-width="4"/>
+  <path d="M247 220C256 198 278 195 282 212Q284 225 276 237L272 228L264 231L259 221L251 224Z" fill="url(#pMilk)"/>
+ </g>
+ <path d="M86 262Q73 224 109 197H210Q248 227 234 262C228 288 94 288 86 262Z" fill="url(#pFur)" stroke="#8c4e2c" stroke-width="4"/>
+ <path d="M111 276Q125 228 160 225Q197 228 209 276Q160 286 111 276" fill="url(#pMilk)"/>
+ <path d="M198 231Q226 225 246 247L230 251L228 265Q214 259 198 231Z" fill="url(#pSilk)" stroke="#543692" stroke-width="3.5"/>
+ <path d="M95 201Q158 219 225 201Q240 220 218 234Q190 249 160 256Q113 244 95 230Q83 220 95 201Z" fill="url(#pSilk)" stroke="#553194" stroke-width="4"/>
+ <path d="M109 229L129 237M208 230L193 236" stroke="#dccaff" stroke-width="3" stroke-dasharray="4 6"/>
+ <g transform="translate(160 251)">
+  <circle r="16" fill="#ffcd55" stroke="#88412b" stroke-width="3.5"/>
+  <path d="M-11-5Q-7-13 1-12" stroke="#fff7bf" stroke-width="3"/>
+  <g fill="#b66328"><path d="M-7 5Q0-7 7 5Q7 9 0 7Q-7 9-7 5Z"/><circle cx="-7" cy="-2" r="2.3"/><circle cy="-6" r="2.5"/><circle cx="7" cy="-2" r="2.3"/></g>
+ </g>
+ <use href="#pPaw"/><use href="#pPaw" transform="translate(320 0) scale(-1 1)"/>
+ </g>
+ <g id="pBreath">
+  <g id="pHead">
+   <image id="pSkin" width="320" height="320"/>
+   <g class="pDefault">
+   <path d="M59 145C60 91 90 59 136 52Q126 42 141 42Q155 42 162 48Q159 28 174 36Q186 41 189 53C234 62 260 98 261 145C285 198 234 227 160 227C82 227 35 198 59 145Z" fill="url(#pFur)" stroke="#783f2d" stroke-width="4.5"/>
+   <path d="M117 75Q126 69 139 67" stroke="#ffe7ac" stroke-width="7"/>
+   <path d="M59 162C77 178 103 161 130 151C144 146 147 134 150 123Q159 94 170 123C175 139 177 146 190 151C219 162 243 178 261 162C268 204 224 224 160 224C96 224 51 204 59 162Z" fill="url(#pMilk)"/>
+   <use href="#pEarShape" id="pEarLeft"/>
+   <g transform="translate(320 0) scale(-1 1)"><use href="#pEarShape" id="pEarRight"/></g>
+   <g id="pCheeks">
+    <ellipse cx="93" cy="166" rx="25" ry="15" fill="url(#pBlush)"/><ellipse cx="227" cy="166" rx="25" ry="15" fill="url(#pBlush)"/>
+    <path d="M86 169L89 164M95 169L98 164M221 169L224 164M230 169L233 164" stroke="#e97759" stroke-width="2.7"/>
+   </g>
+   </g>
+   <g id="pEyes">
+   <g stroke="#81412c" stroke-width="5">
+    <path id="pBrowL" d="M103 108Q110 102 120 106"/>
+    <path id="pBrowR" d="M200 106Q210 102 217 108"/>
+   </g>
+   <g id="pGaze">
+    <g transform="translate(114 137)"><g class="pLid"><use id="pEyeL" href="#pRoundEye"/></g></g>
+    <g transform="translate(206 137)"><g class="pLid"><use id="pEyeR" href="#pRoundEye"/></g></g>
+   </g>
+   </g>
+   <g id="pMouth">
+   <path id="pJaw" fill="#54252a" stroke="#482127" stroke-width="2"/>
+   <path id="pTongue" fill="#ff8995"/>
+   <path id="pSmile" d="M140 175Q150 186 160 175Q170 186 180 175" stroke="#522829" stroke-width="4.4"/>
+   </g>
+   <g class="pDefault">
+   <path d="M160 165V175" stroke="#51262a" stroke-width="4"/>
+   <path d="M145 157C145 147 175 147 175 157C175 164 165 170 160 170C155 170 145 164 145 157Z" fill="url(#pBrown)"/>
+   <ellipse cx="155" cy="155" rx="5.5" ry="2.3" fill="#fff" opacity=".65"/>
+   <g fill="#bc774b" opacity=".6"><circle cx="129" cy="173" r="1.9"/><circle cx="124" cy="180" r="1.8"/><circle cx="190" cy="173" r="1.9"/><circle cx="196" cy="180" r="1.8"/></g>
+   </g>
+   <path id="pTear" class="pCue pTear" d="M105 152Q90 172 105 173Q118 172 105 152" fill="#93dbff" stroke="#4b9ede" stroke-width="2"/>
+  </g>
+ </g>
+ <g class="pCue pLove" fill="#fa7898"><use href="#pHeart" transform="translate(264 51) rotate(16) scale(1.15)"/><use href="#pHeart" transform="translate(287 74) rotate(20) scale(.62)"/></g>
+ <g class="pCue pShine" fill="#ffbf50"><use href="#pStar" transform="translate(57 57) scale(1.1)"/><use href="#pStar" transform="translate(270 44) scale(1.2)"/><use href="#pStar" transform="translate(285 70) scale(.6)"/></g>
+ <g class="pCue pSleep" stroke="#916ad4" stroke-width="5"><path d="M242 61H254L242 73H255M264 35H281L264 52H282"/></g>
+ <g class="pCue pWonder" fill="#9a7de6"><circle cx="235" cy="59" r="4"/><circle cx="250" cy="47" r="6"/><circle cx="270" cy="33" r="8"/></g>
+ <path class="pCue pSurprise" d="M245 60L253 39M257 66L274 52M266 79L282 76" stroke="#fa9d45" stroke-width="6"/>
+ <path class="pCue pAnger" d="M244 47Q255 51 259 40M265 42Q261 54 273 56M242 54Q254 56 249 68M256 70Q259 58 270 63" stroke="#ec655a" stroke-width="5"/>
+</svg>

@@ -1,0 +1,513 @@
+mod character;
+#[cfg(any(windows, target_os = "linux"))]
+mod credentials;
+mod emotion;
+mod memory;
+mod providers;
+use emotion::Tone;
+mod farewell;
+mod robot;
+mod seed_state;
+#[cfg(any(windows, target_os = "linux"))]
+mod startup;
+mod state;
+
+pub use robot::EXPRESSIONS;
+
+#[cfg(feature = "asr-diagnostics")]
+pub fn check_speech(request: &[u8]) -> Result<Value> {
+    let endpoint: state::Endpoint =
+        serde_json::from_slice(request).map_err(|_| "请检查测试配置")?;
+    providers::test_asr(&endpoint)
+}
+use serde_json::{json, Value};
+pub use state::Vault;
+use state::{Data, Services, Store};
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+pub type Result<T> = std::result::Result<T, String>;
+
+pub fn token() -> String {
+    let mut v = [0u8; 16];
+    getrandom::getrandom(&mut v).expect("OS randomness");
+    v.iter().map(|b| format!("{b:02x}")).collect()
+}
+struct Pending {
+    id: Arc<str>,
+    preview: Option<Value>,
+}
+pub struct App {
+    store: Mutex<Store>,
+    robot: robot::Robot,
+    pub quit: AtomicBool,
+    active: Mutex<Option<Pending>>,
+    last_voice: Mutex<Option<String>>,
+}
+
+fn memory_note(text: &str) -> Option<&str> {
+    ["记住：", "记住:", "记住，", "/记住 "]
+        .iter()
+        .find_map(|s| text.strip_prefix(s))
+        .map(str::trim)
+}
+
+fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    v[k].as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("请填写 {k}"))
+}
+
+// Stream deltas append to raw. Only a trailing period needs a second look,
+// once its following character is available (e.g. "3." then "14").
+fn preview_end(raw: &str, scanned: &mut usize) -> Option<usize> {
+    let start = *scanned;
+    *scanned = raw.len() - usize::from(raw.ends_with('.'));
+    raw.get(start..)?.char_indices().rev().find_map(|(i, ch)| {
+        let end = start + i + ch.len_utf8();
+        (matches!(ch, '。' | '！' | '？' | '!' | '?')
+            || (ch == '.' && raw[end..].starts_with(char::is_whitespace)))
+        .then_some(end)
+    })
+}
+impl App {
+    pub fn startup_voice(&self) -> (bool, bool) {
+        let store = self.store.lock().unwrap();
+        let voice = &store.data.voice;
+        (
+            voice.start_voice,
+            voice.start_voice
+                && voice
+                    .seed_word
+                    .as_ref()
+                    .is_some_and(|word| !word.is_empty()),
+        )
+    }
+    pub fn flush_actions(&self) -> Result<()> {
+        self.robot.flush()
+    }
+    pub fn shutdown_actions(&self) -> Result<()> {
+        self.robot.command("mouth_stop")?;
+        self.flush_actions()
+    }
+    pub fn new(dir: &Path) -> Result<Self> {
+        Self::with_vault(dir, None)
+    }
+    pub fn with_vault(dir: &Path, vault: Option<Vault>) -> Result<Self> {
+        Ok(Self {
+            store: Mutex::new(Store::open(dir, vault)?),
+            robot: robot::Robot::new(),
+            quit: AtomicBool::new(false),
+            active: Mutex::new(None),
+            last_voice: Mutex::new(None),
+        })
+    }
+    fn view(&self, d: &Data) -> Value {
+        let mut v = json!(d);
+        let p = &d.services;
+        v["asrTimeoutSeconds"] = json!(providers::asr_limits(&p.asr));
+        v["keyed"] = json!({
+            "chat": !p.chat.key.is_empty(),
+            "asr": !p.asr.key.is_empty(),
+            "tts": !p.tts.key.is_empty(),
+            "seeduplex": !p.seeduplex.key.is_empty()
+        });
+        v["hardware"] = self.robot.state();
+        v
+    }
+    fn ask(&self, v: &Value) -> Result<Value> {
+        let text = field(v, "text")?;
+        if text.chars().count() > 3000 {
+            return Err("消息不能超过 3000 字".into());
+        }
+        let id = field(v, "id")?;
+        let voice = v["voice"] == true;
+        let stream = voice && v["stream"] == true;
+        let replace = v["replace"]
+            .as_str()
+            .filter(|s| stream && !s.is_empty() && *s != id);
+        // A client may cancel and retry with the same public ID. Only this
+        // allocation can publish previews or commit the matching snapshot.
+        let request = Arc::<str>::from(id);
+        let mut snapshot = {
+            let mut active = self.active.lock().unwrap();
+            if active
+                .as_ref()
+                .is_some_and(|p| Some(p.id.as_ref()) != replace)
+            {
+                return Err("上一条消息仍在处理中".into());
+            }
+            *active = Some(Pending {
+                id: request.clone(),
+                preview: None,
+            });
+            self.store.lock().unwrap().data.clone()
+        };
+        // A reply may already be saved while its first TTS request is pending.
+        // Replace only that exact turn, atomically with the successful correction.
+        let n = snapshot.messages.len();
+        let correcting = replace.is_some()
+            && replace == self.last_voice.lock().unwrap().as_deref()
+            && n >= 2
+            && text
+                .strip_prefix(&snapshot.messages[n - 2].text)
+                .is_some_and(|tail| tail.starts_with('，'));
+        if correcting {
+            snapshot.messages.truncate(n - 2);
+        }
+        let note = memory_note(text);
+        let goodbye = voice && note.is_none() && farewell::direct(text, &snapshot.name);
+        let response = if goodbye {
+            Ok(("好，下次见！".into(), Tone::new("happy", 40)))
+        } else if note.is_some() {
+            Ok((
+                "好，我把它放进记忆里了。".to_owned(),
+                Tone::new("happy", 40),
+            ))
+        } else {
+            let mut scanned = 0;
+            let mut progress = |raw: &str| {
+                let mut active = self.active.lock().unwrap();
+                let p = active
+                    .as_mut()
+                    .filter(|p| Arc::ptr_eq(&p.id, &request))
+                    .ok_or("已停止回复")?;
+                let Some(end) = preview_end(raw, &mut scanned) else {
+                    return Ok(());
+                };
+                if let Ok((text, tone)) = emotion::unpack(&raw[..end]) {
+                    if !text.starts_with("[end]") {
+                        let tone = tone.transition(Tone::previous(&snapshot));
+                        p.preview =
+                            Some(json!({"text":text,"mood":tone.mood,"intensity":tone.intensity}));
+                    }
+                }
+                Ok(())
+            };
+            providers::reply(
+                &snapshot,
+                text,
+                voice,
+                if stream { Some(&mut progress) } else { None },
+            )
+        };
+        let mut act = self.active.lock().unwrap();
+        if !act.as_ref().is_some_and(|p| Arc::ptr_eq(&p.id, &request)) {
+            return Err("已停止回复".into());
+        }
+        *act = None;
+        let (mut reply, tone) = response?;
+        let mut hangup = goodbye;
+        if voice {
+            if let Some(rest) = reply.strip_prefix("[end]") {
+                hangup = note.is_none() && farewell::allowed(text);
+                reply = if rest.trim().is_empty() {
+                    if hangup {
+                        "再见！".into()
+                    } else {
+                        "我在听。".into()
+                    }
+                } else {
+                    rest.trim().into()
+                };
+            }
+        }
+        let tone = tone.transition(Tone::previous(&snapshot));
+        let face = tone.face().to_owned();
+        if let Some(s) = note {
+            snapshot.remember(s)?
+        }
+        let source = if goodbye {
+            "本地告别".into()
+        } else if note.is_some() {
+            "本地记忆".into()
+        } else if snapshot.services.chat.url.is_empty() {
+            "离线演示".into()
+        } else {
+            format!("API · {}", snapshot.services.chat.model)
+        };
+        // Every writer checks active first. With the matching request still
+        // held, the private snapshot (including any correction) is current.
+        snapshot.turn(text.to_string(), reply, tone, source);
+        let mut store = self.store.lock().unwrap();
+        store.save(snapshot)?;
+        *self.last_voice.lock().unwrap() =
+            (stream && note.is_none() && !hangup).then(|| id.to_owned());
+        if v["speak"] != true {
+            let _ = self.robot.command(&face);
+        }
+        let mut result = self.view(&store.data);
+        result["hangup"] = json!(hangup);
+        Ok(result)
+    }
+    pub fn api(&self, path: &str, v: &Value) -> Result<Value> {
+        match path {
+            "/api/chat" => return self.ask(v),
+            "/api/progress" => {
+                let id = field(v, "id")?;
+                let a = self.active.lock().unwrap();
+                return Ok(
+                    json!({"preview":a.as_ref().filter(|p|p.id.as_ref()==id).and_then(|p|p.preview.as_ref())}),
+                );
+            }
+            "/api/cancel" => {
+                let mut a = self.active.lock().unwrap();
+                if a.as_ref().map(|p| p.id.as_ref()) == Some(field(v, "id")?) {
+                    *a = None;
+                }
+                return Ok(json!({}));
+            }
+            "/api/character" => return character::handle(&self.store.lock().unwrap().path, v),
+            "/api/motion" => {
+                let action = field(v, "action")?;
+                if action == "mouth" {
+                    self.robot
+                        .level(v["level"].as_u64().ok_or("缺少嘴巴开合度")?)?;
+                    return Ok(self.robot.state());
+                }
+                if let ("mouth_start", Some(label)) = (action, v["mood"].as_str()) {
+                    self.robot.speak(Tone::new(label, 55).face())?;
+                } else {
+                    self.robot.command(action)?;
+                }
+                return Ok(self.robot.state());
+            }
+            "/api/ping" => return Ok(self.robot.state()),
+            "/api/exit" => {
+                self.quit.store(true, Ordering::SeqCst);
+                return Ok(json!({}));
+            }
+            "/api/state" => {
+                let store = self.store.lock().unwrap();
+                let mut v = self.view(&store.data);
+                v["keyError"] = json!(store.key_error);
+                return Ok(v);
+            }
+            "/api/test-chat" => {
+                let mut p: Services =
+                    serde_json::from_value(v["services"].clone()).map_err(|_| "请检查接口配置")?;
+                p.merge_keys(&self.store.lock().unwrap().data.services);
+                if p.chat.url.is_empty() {
+                    return Err("请填写对话接口地址".into());
+                }
+                p.chat.check(false)?;
+                // No persona, saved notes or conversation history are sent for a test.
+                let reply = providers::test_chat(&p.chat)?;
+                return Ok(json!({"reply":reply}));
+            }
+            _ => {}
+        }
+        let active = self.active.lock().unwrap();
+        if active.is_some() {
+            return Err("请先等回复完成或点停止".into());
+        }
+        let mut st = self.store.lock().unwrap();
+        if matches!(path, "/api/memory-open" | "/api/memory-preview") {
+            return memory::file_action(&st, path, v);
+        }
+        let mut next = st.data.clone();
+        match path {
+            "/api/settings" => {
+                if let Some(conf) = v.get("voice") {
+                    next.voice =
+                        serde_json::from_value(conf.clone()).map_err(|_| "请检查语音对话设置")?;
+                    next.voice.validate()?;
+                }
+                next.name = field(v, "name")?.to_owned();
+                next.persona = field(v, "persona")?.to_owned();
+                if next.name.chars().count() > 24 || next.persona.chars().count() > 1500 {
+                    return Err("名字或角色设定太长".into());
+                }
+                let mut p: Services =
+                    serde_json::from_value(v["services"].clone()).map_err(|_| "请检查接口配置")?;
+                if p.chat.url.trim().is_empty()
+                    && (!p.chat.key.is_empty() || !p.chat.model.is_empty())
+                {
+                    return Err(
+                        "对话接口地址为空，请选择 DeepSeek 预设，或清空这一组设置后使用离线演示"
+                            .into(),
+                    );
+                }
+                for (name, endpoint) in [("语音识别", &p.asr), ("语音合成", &p.tts)] {
+                    if endpoint.url.trim().is_empty() && !endpoint.key.trim().is_empty() {
+                        return Err(format!("请先填写{name}接口地址，再保存密钥"));
+                    }
+                }
+                p.merge_keys(&next.services);
+                if v["removeKeys"]["seeduplex"] == true {
+                    p.seeduplex.key.clear();
+                }
+                for (id, endpoint) in [
+                    ("chat", &mut p.chat),
+                    ("asr", &mut p.asr),
+                    ("tts", &mut p.tts),
+                ] {
+                    if v["removeKeys"][id] == true {
+                        endpoint.key.clear();
+                    }
+                }
+                p.check()?;
+                next.services = p;
+                if let Some(enabled) = v["expressive"].as_bool() {
+                    next.expressive = enabled
+                }
+            }
+            "/api/memory-apply" => memory::apply(&st, &mut next, v)?,
+            "/api/memory-edit" => memory::edit(&mut next, field(v, "old")?, field(v, "text")?)?,
+            "/api/remember" => next.remember(field(v, "text")?)?,
+            "/api/forget" => {
+                let note = field(v, "text")?;
+                next.memories.retain(|s| s != note);
+            }
+            "/api/clear" => {
+                next.messages.clear();
+                next.mood = "neutral".into();
+            }
+            _ => return Err("未知操作".into()),
+        }
+        if path == "/api/settings" {
+            let explicit = ["chat", "asr", "tts", "seeduplex"].map(|id| {
+                v["removeKeys"][id] == true
+                    || v["services"][id]["key"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty())
+            });
+            if st.key_error && explicit.contains(&true) && v["replaceUnreadableKeys"] != true {
+                return Err("原有密钥无法解密，未覆盖。请重新打开热狗后确认是否替换".into());
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            if next.voice.start_voice || st.data.voice.start_voice {
+                startup::save(&mut st, next, explicit)?;
+                return Ok(self.view(&st.data));
+            }
+            st.persist(next, explicit)?;
+        } else {
+            st.save(next)?;
+        }
+        Ok(self.view(&st.data))
+    }
+
+    pub fn limit(path: &str) -> usize {
+        if path == "/api/asr" {
+            2_100_000
+        } else if path == "/api/character" {
+            character::LIMIT
+        } else if path == "/api/memory-apply" {
+            512 * 1024
+        } else {
+            64_000
+        }
+    }
+    pub fn dispatch(&self, path: &str, body: &[u8]) -> Result<(&'static str, Vec<u8>)> {
+        if body.len() > Self::limit(path) {
+            return Err("数据过大".into());
+        }
+        let value = if path == "/api/asr" {
+            let p = self.store.lock().unwrap().data.services.asr.clone();
+            json!({"text":providers::transcribe(&p,body)?})
+        } else {
+            let v: Value = serde_json::from_slice(body).map_err(|_| "请求格式错误")?;
+            if path == "/api/tts" {
+                let (p, enabled) = {
+                    let st = self.store.lock().unwrap();
+                    if v["preview"].is_object() {
+                        let mut input: Services =
+                            serde_json::from_value(json!({"tts":v["preview"]}))
+                                .map_err(|_| "请检查合成设置")?;
+                        input.merge_keys(&st.data.services);
+                        input.tts.check(true)?;
+                        (input.tts, v["expressive"].as_bool().unwrap_or(true))
+                    } else {
+                        (st.data.services.tts.clone(), st.data.expressive)
+                    }
+                };
+                let tone = Tone::new(
+                    v["mood"].as_str().unwrap_or("neutral"),
+                    v["intensity"].as_u64().unwrap_or(55),
+                );
+                let text = field(&v, "text")?;
+                if text.chars().count() > 6000 {
+                    return Err("朗读文字过长".into());
+                }
+                return Ok(("audio/mpeg", providers::speak(&p, text, &tone, enabled)?));
+            }
+            self.api(path, &v)?
+        };
+        Ok((
+            "application/json; charset=utf-8",
+            value.to_string().into_bytes(),
+        ))
+    }
+}
+
+#[test]
+fn stream_preview_handles_split_periods_and_multibyte_text() {
+    let mut scanned = 0;
+    let mut raw = String::new();
+    for (piece, expected) in [
+        ("约 3.", None),
+        ("14。好", Some("约 3.14。")),
+        ("的.", None),
+        ("", None),
+        (" Next", Some("约 3.14。好的.")),
+        ("!", Some("约 3.14。好的. Next!")),
+        (" 再补充", None),
+    ] {
+        raw.push_str(piece);
+        assert_eq!(
+            preview_end(&raw, &mut scanned).map(|end| &raw[..end]),
+            expected
+        );
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn cancelled_reply_cannot_commit_after_same_id_retry() {
+    use std::{fs, thread, time::Duration};
+    use tiny_http::{Response, Server};
+    let dir = std::env::temp_dir().join(token());
+    let app = App::new(&dir).unwrap();
+    let provider = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/chat", provider.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({
+            "name":"热狗", "persona":"测试",
+            "services":{"chat":{"url":url,"model":"mock"}}
+        }),
+    )
+    .unwrap();
+    let ask = |text: &str| app.api("/api/chat", &json!({"id":"retry","text":text,"speak":true}));
+    let receive = || {
+        provider
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+    };
+    let response = || Response::from_string(r#"{"choices":[{"message":{"content":"已收到"}}]}"#);
+    thread::scope(|scope| {
+        let cancelled = scope.spawn(|| ask("旧问题"));
+        let first = receive();
+        app.api("/api/cancel", &json!({"id":"retry"})).unwrap();
+        let retry = scope.spawn(|| ask("新问题"));
+        let second = receive();
+        first.respond(response()).unwrap();
+        let stale_result = cancelled.join().unwrap();
+        second.respond(response()).unwrap();
+        assert_eq!(stale_result.unwrap_err(), "已停止回复");
+        let state = retry.join().unwrap().unwrap();
+        assert_eq!(state["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(state["messages"][0]["text"], "新问题");
+    });
+    drop(app);
+    for name in ["state.json", ".hotdog.lock"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

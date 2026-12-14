@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="hotdog-token" content="@TOKEN@">
+<title>热狗 · 语音识别测试</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/test.css"><script src="/test.js" defer></script>
+</head>
+<body><main>
+<header><img src="/puppy.svg" alt=""><div><small>热狗 · 独立工具</small><h1>语音识别测试</h1></div></header>
+<p>每次只发送一段约 1.3 秒的合成音频「你好热狗」，可能产生少量费用。无需打开麦克风，也不会读取聊天记录。</p>
+<form id="form" autocomplete="off">
+<label>识别接口<input id="url" type="url" required value="https://api.siliconflow.cn/v1/audio/transcriptions"></label>
+<label>模型<input id="model" required list="models" value="FunAudioLLM/SenseVoiceSmall"></label>
+<datalist id="models"><option value="FunAudioLLM/SenseVoiceSmall"></option><option value="TeleAI/TeleSpeechASR"></option></datalist>
+<label>API Key<input type="password" id="key" autocomplete="new-password" placeholder="仅本次测试窗口使用"></label>
+<div class="buttons"><button id="check" type="submit">测试语音识别</button><button type="button" id="exit">退出</button></div>
+</form>
+<output id="result" role="status">等待测试</output>
+</main></body></html>

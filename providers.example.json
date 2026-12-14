@@ -1,0 +1,21 @@
+{
+  "chat": {
+    "url": "",
+    "model": "",
+    "key": ""
+  },
+  "asr": {
+    "url": "",
+    "model": "",
+    "key": ""
+  },
+  "seeduplex": {
+    "key": ""
+  },
+  "tts": {
+    "url": "",
+    "model": "",
+    "voice": "",
+    "key": ""
+  }
+}

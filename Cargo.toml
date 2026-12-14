@@ -1,0 +1,47 @@
+[package]
+name = "hotdog"
+version = "6.0.0"
+edition = "2021"
+publish = false
+default-run = "热狗"
+
+[features]
+asr-diagnostics = []
+
+[[bin]]
+name = "热狗语音测试"
+path = "src/voice_diag.rs"
+required-features = ["asr-diagnostics"]
+
+[[bin]]
+name = "热狗"
+path = "src/main.rs"
+
+[workspace]
+members = ["android"]
+default-members = ["."]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tiny_http = "0.12"
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+base64 = "0.22"
+serialport = { version = "4.7", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+ring = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.52",features=["Win32_Foundation","Win32_Security_Cryptography","Win32_System_Registry"]}
+
+[dependencies]
+url = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+
+[profile.release]
+strip = true
+opt-level = "s"
+codegen-units = 8
