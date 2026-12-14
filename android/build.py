@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory(dir=target) as tmp:
     work=Path(tmp)
     assets,classes,dex=(work/n for n in ["assets","classes","dex"])
     for d in [assets,classes,dex]: d.mkdir()
+    shutil.copyfile(root/"LICENSE",assets/"LICENSE.txt")
     shutil.copyfile(root/"ui/style.css",assets/"style.css")
     shutil.copyfile(root/"ui/icon.svg",assets/"icon.svg")
     html=Path("ui/index.html").read_text("utf8").replace("@PUPPY@",Path("ui/puppy.svg").read_text("utf8"))

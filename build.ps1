@@ -18,6 +18,7 @@ New-Item -ItemType Directory -Force -Path 'dist\热狗-6.0' | Out-Null
 New-Item -ItemType Directory -Force -Path 'dist\热狗-6.0\licenses' | Out-Null
 Copy-Item -Path 'audio\*.txt' -Destination 'dist\热狗-6.0\licenses'
 $dist = 'dist\热狗-6.0'
+Copy-Item -LiteralPath 'LICENSE' -Destination $dist
 Copy-Item -LiteralPath '使用指南.md' -Destination "$dist\README.md"
 Copy-Item -LiteralPath 'providers.example.json','providers.deepseek.example.json' -Destination $dist
 New-Item -ItemType Directory -Force -Path "$dist\docs","$dist\characters\薄荷猫" | Out-Null
@@ -28,6 +29,7 @@ if ($Diagnostics) {
     cargo build --release --locked --features asr-diagnostics --bin 热狗语音测试
     if ($LASTEXITCODE) { throw 'Diagnostic tool build failed' }
     New-Item -ItemType Directory -Force -Path 'dist\语音测试版' | Out-Null
+    Copy-Item -LiteralPath 'LICENSE' -Destination 'dist\语音测试版'
     Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\热狗语音测试.exe" -Destination 'dist\语音测试版\热狗语音测试.exe'
 }
 if ($Linux) {
