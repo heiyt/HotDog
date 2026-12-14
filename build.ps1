@@ -17,7 +17,12 @@ if ($LASTEXITCODE) { throw 'Windows build failed' }
 New-Item -ItemType Directory -Force -Path 'dist\热狗-6.0' | Out-Null
 New-Item -ItemType Directory -Force -Path 'dist\热狗-6.0\licenses' | Out-Null
 Copy-Item -Path 'audio\*.txt' -Destination 'dist\热狗-6.0\licenses'
-Copy-Item -LiteralPath 'README.md' -Destination 'dist\热狗-6.0'
+$dist = 'dist\热狗-6.0'
+Copy-Item -LiteralPath '使用指南.md' -Destination "$dist\README.md"
+Copy-Item -LiteralPath 'providers.example.json','providers.deepseek.example.json' -Destination $dist
+New-Item -ItemType Directory -Force -Path "$dist\docs","$dist\characters\薄荷猫" | Out-Null
+Copy-Item -LiteralPath 'docs\硬件与形象.md','docs\语音与服务.md','docs\memory-6.0.png','docs\Android60-横屏.png' -Destination "$dist\docs"
+Copy-Item -LiteralPath 'characters\薄荷猫\character.json','characters\薄荷猫\body.svg','characters\薄荷猫\icon.svg' -Destination "$dist\characters\薄荷猫"
 Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\热狗.exe" -Destination 'dist\热狗-6.0\热狗.exe'
 if ($Diagnostics) {
     cargo build --release --locked --features asr-diagnostics --bin 热狗语音测试
