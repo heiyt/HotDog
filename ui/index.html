@@ -14,6 +14,10 @@
 </header>
 <main>
  <section id="chat">
+  <div id="chatTools">
+   <button id="switchChat" title="切换聊天"><span id="chatTitle">当前聊天</span> ▾</button>
+   <button id="newChat">＋ 新建聊天</button>
+  </div>
   <div id="scroll">
    <div id="history" role="log" aria-live="polite"></div>
    <div id="welcome">
@@ -42,6 +46,11 @@
     </div>
  </section>
 </main>
+<dialog id="conversationList">
+ <div class="panelhead"><h2>聊天记录</h2><button id="closeChats" aria-label="关闭"><b data-i="x"></b></button></div>
+ <p class="help">打开旧聊天会保留当前对话。长期记忆由所有聊天共用。</p>
+ <div id="pastChats"></div>
+</dialog>
 <dialog id="panel">
  <div class="panelhead"><h2 id="title"></h2><button id="close" aria-label="关闭"><b data-i="x"></b></button></div>
  <div id="memPanel">
@@ -51,7 +60,7 @@
    <button id="openNotes" type="button" class="smallAction">打开记忆文件</button>
    <button id="previewNotes" type="button" class="smallAction">预览导入</button>
   </div>
-  <p id="fileHelp" class="help">记忆.txt 是单独的明文副本，一行一条。外部保存后请回来预览导入。</p>
+  <p id="fileHelp" class="help">记忆.txt 一行一条，保存后切回热狗自动同步。清空文件或两边同时修改时请预览导入。</p>
   <div id="notePreview" hidden></div>
   <ul id="notes"></ul><p id="empty">还没有记忆</p>
  </div>
@@ -106,7 +115,7 @@
     <p class="help" id="board"></p>
     <div id="motions"><button type="button" data-action="happy">微笑</button><button type="button" data-action="blink">眨眼</button><button type="button" data-action="neutral">复位表情</button></div>
     <p class="help">本机保留最近 200 轮对话。联网模型收到最近 10 轮对话、角色设定和记忆。清空聊天不会删除记忆。</p>
-    <button type="button" id="clear">清空聊天记录</button>
+    <button type="button" id="clear">清空当前聊天</button>
     <button type="button" id="exit">退出程序</button>
   </details>
   <button class="primary save">保存设置</button>

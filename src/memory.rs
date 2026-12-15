@@ -81,7 +81,37 @@ fn write(path: &Path, notes: &[String]) -> Result<()> {
         .map_err(|_| "无法更新记忆文件，请检查目录权限并关闭占用文件的编辑器".to_string())
 }
 
-pub fn file_action(store: &Store, route: &str, v: &Value) -> Result<Value> {
+pub fn save_synced(store: &mut Store, next: Data) -> Result<()> {
+    let old = store.memory_base.replace(next.memories.clone());
+    if let Err(e) = store.save(next) {
+        store.memory_base = old;
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn sync(store: &mut Store) -> Result<Value> {
+    let Some(base) = &store.memory_base else {
+        return Ok(Value::Null);
+    };
+    let path = store.path.with_file_name(FILE);
+    if !path.try_exists().map_err(|_| "无法访问记忆文件")? {
+        return Ok(Value::Null);
+    }
+    let edited = decode(&read(&path)?)?;
+    if &edited == base {
+        return Ok(Value::Null);
+    }
+    if edited != store.data.memories && (edited.is_empty() || base != &store.data.memories) {
+        return Ok(json!({"conflict":true}));
+    }
+    let mut next = store.data.clone();
+    next.memories = edited;
+    save_synced(store, next)?;
+    Ok(json!({"memories":store.data.memories}))
+}
+
+pub fn file_action(store: &mut Store, route: &str, v: &Value) -> Result<Value> {
     let path = store.path.with_file_name(FILE);
     let notes = &store.data.memories;
     if route == "/api/memory-preview" {
@@ -91,13 +121,21 @@ pub fn file_action(store: &Store, route: &str, v: &Value) -> Result<Value> {
         write(&path, notes)?
     } else {
         let old = read(&path)?;
-        if decode(&old).as_ref() != Ok(notes) {
-            match v["choice"].as_str() {
-                Some("refresh") => write(&path, notes)?,
-                Some("resume") => (),
-                _ => return Ok(json!({"conflict":true})),
+        let file = decode(&old);
+        if file.as_ref() != Ok(notes) {
+            if v["choice"] == "refresh"
+                || file
+                    .as_ref()
+                    .is_ok_and(|f| Some(f) == store.memory_base.as_ref())
+            {
+                write(&path, notes)?
+            } else if v["choice"] != "resume" {
+                return Ok(json!({"conflict":true}));
             }
         }
+    }
+    if v["choice"] != "resume" && store.memory_base.as_ref() != Some(notes) {
+        save_synced(store, store.data.clone())?;
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -151,6 +189,32 @@ pub fn edit(data: &mut Data, old: &str, new: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn saved_file_syncs_across_restart_without_losing_conflicts() {
+        let dir = std::env::temp_dir().join(crate::token());
+        let mut st = Store::open(&dir, None).unwrap();
+        let next = st.data.clone();
+        save_synced(&mut st, next).unwrap();
+        drop(st);
+        let mut st = Store::open(&dir, None).unwrap();
+        let path = dir.join(FILE);
+        fs::write(&path, "第一条\r\n第二条").unwrap();
+        assert_eq!(
+            sync(&mut st).unwrap()["memories"],
+            json!(["第一条", "第二条"])
+        );
+        fs::write(&path, "").unwrap();
+        assert_eq!(sync(&mut st).unwrap()["conflict"], true);
+        fs::write(&path, "重复\n重复").unwrap();
+        assert!(sync(&mut st).is_err());
+        st.data.remember("本地新增").unwrap();
+        fs::write(&path, "外部修改").unwrap();
+        assert_eq!(sync(&mut st).unwrap()["conflict"], true);
+        assert_eq!(st.data.memories.len(), 3);
+        drop(st);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn file_round_trip_and_conflict() {
         let dir = std::env::temp_dir().join(crate::token());
         let mut st = Store::open(&dir, None).unwrap();
@@ -162,7 +226,7 @@ mod tests {
         assert_eq!(decode(&read(&path).unwrap()).unwrap(), st.data.memories);
         assert!(!read(&path).unwrap().contains("私人角色设置"));
         fs::write(&path, "\u{feff}新内容\r\n另一条\n").unwrap();
-        let preview = file_action(&st, "/api/memory-preview", &json!({})).unwrap();
+        let preview = file_action(&mut st, "/api/memory-preview", &json!({})).unwrap();
         let mut next = st.data.clone();
         fs::write(&path, "外部再次修改\n").unwrap();
         assert!(apply(&st, &mut next, &preview).is_err());

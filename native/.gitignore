@@ -1,0 +1,11 @@
+/target/
+*.test.wav
+.device-request
+.decision-*
+*.local.wav
+/windows/bin/
+/windows/obj/
+/mobile/.gradle/
+/mobile/.kotlin/
+/mobile/build/
+/mobile/src/main/jniLibs/

@@ -1,0 +1,16 @@
+window { background: radial-gradient(ellipse at center, #eeecff, #fbfaff); color: #282640; font-size: 15px; }
+.header { background: white; padding: 10px; border-bottom: 1px solid #edecf5; }
+.brand { font-size: 19px; font-weight: bold; }
+button,entry { background: white; color: #4b4967; border-radius: 18px; border: none; box-shadow: none; padding: 8px 12px; }
+button:hover { background: #e6e2ff; }
+.switch { background: #edebf9; padding: 4px; border-radius: 22px; }
+.switch button { color: #6252cf; }
+.primary { background: #6857df; color: white; padding: 10px 19px; border-radius: 24px; }
+.primary:hover { background: #5044b1; }
+.body { padding: 16px; }
+.title { font-weight: bold; font-size: 24px; }
+.muted { color: #716f8b; }
+.dock { padding: 8px; border-radius: 30px; margin: 8px 15px 16px; background: white; border: 1px solid #e1dff5; }
+.reply,.me,.notice { background: white; border-radius: 18px; padding: 12px 16px; }
+.me { color: white; background: #6959de; }
+.notice { color: white; background: #34324f; margin: 8px; }

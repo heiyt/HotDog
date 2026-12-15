@@ -283,6 +283,12 @@ impl Data {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct SavedChat {
+    id: String,
+    messages: Vec<Message>,
+}
+
 // Only the disk envelope contains encrypted material. The UI receives Data.
 #[derive(Serialize, Deserialize)]
 struct Disk<T> {
@@ -290,6 +296,10 @@ struct Disk<T> {
     data: T,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sealed_keys: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chats: Vec<SavedChat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory_base: Option<Vec<String>>,
     // Per-service UI overrides. Even an explicitly cleared key overrides a preset.
     #[serde(default)]
     local_services: [bool; 4],
@@ -331,6 +341,8 @@ impl Services {
 
 pub struct Store {
     pub data: Data,
+    chats: Vec<SavedChat>,
+    pub(crate) memory_base: Option<Vec<String>>,
     vault: Option<Vault>,
     sealed_keys: Vec<u8>,
     local_services: [bool; 4],
@@ -394,6 +406,8 @@ impl Store {
         let path = dir.join("state.json");
         let Disk {
             mut data,
+            chats,
+            memory_base,
             sealed_keys,
             local_services,
         }: Disk<Data> = if path.try_exists().map_err(|_| "无法检查历史记录")? {
@@ -401,6 +415,8 @@ impl Store {
         } else {
             Disk {
                 data: Data::default(),
+                chats: vec![],
+                memory_base: None,
                 sealed_keys: vec![],
                 local_services: [false; 4],
             }
@@ -462,6 +478,8 @@ impl Store {
         data.voice.validate()?;
         Ok(Self {
             data,
+            chats,
+            memory_base,
             vault,
             sealed_keys,
             local_services,
@@ -472,6 +490,61 @@ impl Store {
             _lock: lock,
         })
     }
+    pub fn chat_list(&self) -> serde_json::Value {
+        let items: Vec<_> = self.chats.iter().rev().filter_map(|c| {
+            let last = c.messages.last()?;
+            let first = c.messages.iter().find(|m| m.role=="user").unwrap_or(last);
+            Some(serde_json::json!({"id":c.id,"title":first.text.chars().take(48).collect::<String>(),"at":last.at}))
+        }).collect();
+        serde_json::json!(items)
+    }
+
+    // Keep the current chat in messages for old profiles. Save both sides atomically.
+    pub fn change_chat(&mut self, id: Option<&str>, delete: bool) -> Result<()> {
+        let mut next = self.data.clone();
+        let removed = if let Some(id) = id {
+            let i = self
+                .chats
+                .iter()
+                .position(|c| c.id == id)
+                .ok_or("聊天已改变，请重新打开列表")?;
+            Some((i, self.chats.remove(i)))
+        } else {
+            if next.messages.is_empty() {
+                return Ok(());
+            }
+            None
+        };
+        let archive = !delete && !next.messages.is_empty();
+        if archive {
+            self.chats.push(SavedChat {
+                id: crate::token(),
+                messages: std::mem::take(&mut next.messages),
+            });
+        }
+        if !delete {
+            if let Some((_, chat)) = &removed {
+                next.messages.clone_from(&chat.messages);
+            }
+            next.mood = next
+                .messages
+                .last()
+                .filter(|m| m.role == "assistant")
+                .map(|m| m.mood.clone())
+                .unwrap_or_else(|| "neutral".into());
+        }
+        if let Err(e) = self.save(next) {
+            if archive {
+                self.chats.pop();
+            }
+            if let Some((i, c)) = removed {
+                self.chats.insert(i, c);
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self, next: Data) -> Result<()> {
         self.persist(next, [false; 4])
     }
@@ -517,11 +590,14 @@ impl Store {
         }
         let disk = Disk {
             data: &next,
+            chats: std::mem::take(&mut self.chats),
+            memory_base: self.memory_base.clone(),
             sealed_keys,
             local_services,
         };
-        write_atomic(&self.path, |out| Ok(serde_json::to_writer(out, &disk)?))
-            .map_err(|_| "保存失败，请检查磁盘空间和目录权限")?;
+        let result = write_atomic(&self.path, |out| Ok(serde_json::to_writer(out, &disk)?));
+        self.chats = disk.chats;
+        result.map_err(|_| "保存失败，请检查磁盘空间和目录权限")?;
         self.sealed_keys = disk.sealed_keys;
         self.local_services = local_services;
         #[cfg(any(windows, target_os = "linux"))]

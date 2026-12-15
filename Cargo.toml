@@ -1,6 +1,6 @@
 [package]
 name = "hotdog"
-version = "6.0.2"
+version = "7.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false

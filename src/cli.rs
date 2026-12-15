@@ -6,7 +6,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 const HELP: &str = "直接输入文字与我聊天。输入「记住：我喜欢蓝色」可以保存记忆。
 /memory       列出记忆        /remember 内容    添加记忆
 /forget 编号  删除一条记忆    /history          最近 10 轮
-/clear yes    清空聊天记录    /status           模型和控制板
+/new          新建聊天        /chats            历史聊天\n/open 编号    打开历史聊天\n/clear yes    清空当前聊天    /status           模型和控制板
 /power        整机电流和功率
 /face 动作    模拟或发出表情  /quit             退出";
 
@@ -92,6 +92,33 @@ fn execute(app: &App, line: &str) -> Result<String> {
             app.api("/api/forget", &json!({"text":note}))?;
             "已删除这条记忆，聊天记录仍保留。".into()
         }
+        "/new" => {
+            app.api("/api/chat-new", &json!({}))?;
+            "当前是空白聊天。".into()
+        }
+        "/chats" | "/open" => {
+            let list = app.api("/api/chats", &json!({}))?;
+            let chats = list.as_array().unwrap();
+            if cmd == "/open" {
+                let chat = arg
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| i.checked_sub(1))
+                    .and_then(|i| chats.get(i))
+                    .ok_or("请先用 /chats 查看编号")?;
+                app.api("/api/chat-open", &json!({"id":chat["id"]}))?;
+                format!("已打开 {}", clean(string(&chat["title"])))
+            } else if chats.is_empty() {
+                "暂无其他聊天。".into()
+            } else {
+                chats
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| format!("{}. {}", i + 1, clean(string(&c["title"]))))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
         "/history" => {
             let v = state()?;
             let hist = v["messages"].as_array().unwrap();
@@ -119,7 +146,7 @@ fn execute(app: &App, line: &str) -> Result<String> {
             app.api("/api/clear", &json!({}))?;
             "聊天记录已清空，记忆已保留。".into()
         }
-        "/clear" => "确认清空聊天记录请输入 /clear yes".into(),
+        "/clear" => "确认清空当前聊天请输入 /clear yes".into(),
         "/face" if EXPRESSIONS.contains(&arg) => {
             let hw = app.api("/api/motion", &json!({"action":arg}))?;
             format!("{} · 表情已排队：{}", string(&hw["mode"]), arg)

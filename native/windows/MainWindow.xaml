@@ -1,0 +1,82 @@
+<Window x:Class="HotDog.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="热狗">
+<Grid x:Name="Root" Loaded="Ready" SizeChanged="Layout" RowDefinitions="Auto,*,Auto,Auto" Background="#F9F9FE">
+ <Grid.Resources>
+  <Style TargetType="Button">
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="CornerRadius" Value="16"/>
+   <Setter Property="Padding" Value="14,9"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#505268"/>
+   <Setter Property="FontSize" Value="14"/>
+  </Style>
+  <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#27263E"/></Style>
+ </Grid.Resources>
+ <Grid Grid.RowSpan="4">
+  <Grid.Background>
+   <RadialGradientBrush Center="0.5,0.44" RadiusX="0.68" RadiusY="0.68">
+    <GradientStop Color="#EDEBFF" Offset="0"/><GradientStop Color="#FBFAFF" Offset="0.85"/>
+   </RadialGradientBrush>
+  </Grid.Background>
+ </Grid>
+ <Grid x:Name="Header" Padding="22,14" Background="White" BorderBrush="#EDEDF5" BorderThickness="0,0,0,1" RowDefinitions="Auto,Auto">
+  <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Left">
+   <Image x:Name="Logo" Width="40" Height="40"/>
+   <TextBlock x:Name="NameLabel" Text="热狗" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis"/>
+   <Border x:Name="ModelBadge" Background="#F5F5FA" CornerRadius="14" Padding="11,5" VerticalAlignment="Center">
+    <TextBlock x:Name="Model" FontSize="12" Foreground="#67677B" MaxWidth="108" TextTrimming="CharacterEllipsis"/>
+   </Border>
+  </StackPanel>
+  <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2">
+   <Button Click="History" ToolTipService.ToolTip="历史聊天"><FontIcon Glyph="&#xE81C;" FontSize="17"/></Button>
+   <Button Click="NewChat" ToolTipService.ToolTip="新建聊天"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
+   <Button Click="Memory" ToolTipService.ToolTip="记忆"><StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE82D;" FontSize="17"/><TextBlock x:Name="MemoryLabel" Text="记忆"/></StackPanel></Button>
+   <Button Click="Settings" ToolTipService.ToolTip="设置"><FontIcon Glyph="&#xE713;" FontSize="18"/></Button>
+  </StackPanel>
+  <Border x:Name="Modes" Background="#F1F1F8" CornerRadius="24" Padding="4" HorizontalAlignment="Center">
+   <StackPanel Orientation="Horizontal">
+    <Button x:Name="TextMode" Click="Chat" Width="100" Background="White" Foreground="#6554DF">
+     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8BD;" FontSize="16"/><TextBlock Text="文字" FontWeight="SemiBold" Foreground="{Binding Foreground,ElementName=TextMode}"/></StackPanel>
+    </Button>
+    <Button x:Name="VoiceMode" Click="Voice" Width="100">
+     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE720;" FontSize="16"/><TextBlock Text="语音" FontWeight="SemiBold" Foreground="{Binding Foreground,ElementName=VoiceMode}"/></StackPanel>
+    </Button>
+   </StackPanel>
+  </Border>
+ </Grid>
+ <ScrollViewer Grid.Row="1" x:Name="Timeline" Visibility="Collapsed">
+  <StackPanel x:Name="Messages" Spacing="18" MaxWidth="760" Padding="24,28"/>
+ </ScrollViewer>
+ <ScrollViewer x:Name="Hero" Grid.Row="1" VerticalContentAlignment="Center">
+  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Margin="0,12">
+   <Grid x:Name="Orbit" Width="238" Height="238">
+    <Ellipse x:Name="Outer" Stroke="#DCD9FF" StrokeThickness="1" Visibility="Collapsed"/>
+    <Ellipse Margin="15" Fill="#56FFFFFF" Stroke="White" StrokeThickness="2"/>
+    <Image x:Name="Dog" Margin="16" RenderTransformOrigin="0.5,0.5"><Image.RenderTransform><TranslateTransform x:Name="Float"/></Image.RenderTransform></Image>
+    <FontIcon Glyph="&#xE734;" Foreground="#E9AA53" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,38,16,0" FontSize="22"/>
+    <FontIcon Glyph="&#xE734;" Foreground="#A49AF8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,36" FontSize="14"/>
+   </Grid>
+   <TextBlock x:Name="TitleLabel" Text="嗨，我是热狗" FontSize="28" FontWeight="Bold" HorizontalAlignment="Center" MaxWidth="344" TextTrimming="CharacterEllipsis"/>
+   <TextBlock x:Name="Subtitle" Text="今天想聊点什么？" FontSize="15" Foreground="#73728D" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="340" Margin="12,0,12,8"/>
+   <StackPanel Orientation="Horizontal" x:Name="Ideas" Spacing="10" HorizontalAlignment="Center" Margin="0,10">
+    <Button Content="讲个笑话" Click="Suggest" Background="White" Padding="15,10" CornerRadius="22"/>
+    <Button Content="随便聊聊" Click="Suggest" Background="White" Padding="15,10" CornerRadius="22"/>
+    <Button Content="讲个故事" Click="Suggest" Background="White" Padding="15,10" CornerRadius="22"/>
+   </StackPanel>
+   <Button x:Name="CallButton" HorizontalAlignment="Center" Click="Toggle" Visibility="Collapsed" Background="#6959E5" Foreground="White" Width="74" Height="74" CornerRadius="37" Margin="0,12">
+    <FontIcon x:Name="MicIcon" Glyph="&#xE720;" FontSize="28"/>
+   </Button>
+   <TextBlock x:Name="Hint" Visibility="Collapsed" Text="点击开始对话" HorizontalAlignment="Center" Foreground="#77758D" FontSize="13"/>
+  </StackPanel>
+ </ScrollViewer>
+ <Border x:Name="Dock" Grid.Row="3" MaxWidth="748" Margin="22,8,22,26" Padding="12,10" BorderBrush="#E0DFF3" BorderThickness="1" Background="White" CornerRadius="28">
+  <Grid ColumnDefinitions="Auto,*,Auto">
+   <Button Click="Voice" ToolTipService.ToolTip="语音对话" Padding="12"><FontIcon Glyph="&#xE720;" FontSize="19"/></Button>
+   <TextBox x:Name="Entry" Grid.Column="1" BorderThickness="0" Background="Transparent" MaxLength="3000" PlaceholderText="说点什么吧…" FontSize="16" KeyDown="OnKey" VerticalAlignment="Center"/>
+   <Button x:Name="SendButton" Grid.Column="2" Click="Send" ToolTipService.ToolTip="发送或停止" Background="#6959E5" Foreground="White" Width="44" Height="44" CornerRadius="22" Padding="0"><FontIcon x:Name="Arrow" Glyph="&#xE74A;" FontSize="19"/></Button>
+  </Grid>
+ </Border>
+ <Border x:Name="Toast" Visibility="Collapsed" Background="#34324F" Grid.Row="2" CornerRadius="13" Padding="16,10" HorizontalAlignment="Center" MaxWidth="600" Margin="16,4,16,12">
+  <TextBlock x:Name="Notice" Foreground="White" TextWrapping="Wrap"/>
+ </Border>
+</Grid>
+</Window>

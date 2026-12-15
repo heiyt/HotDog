@@ -140,6 +140,7 @@ function show(d){
  if(!session)voiceStatus()
  document.body.dataset.mood=d.mood
  $('welcome').hidden=!!d.messages.length
+ $('chatTitle').textContent=(d.messages.find(m=>m.role==='user')||d.messages[0])?.text.slice(0,48)||'新聊天'
  // A full history can contain hundreds of SVG portraits. Rebuilding all
  // of them on every voice result can stall the microphone's main thread.
  if(session?.seed&&old&&old.length<d.messages.length&&
@@ -385,6 +386,71 @@ $('chatTab').onclick=()=>tab(false);$('voiceTab').onclick=()=>tab(true)
 $('mic').onclick=()=>record()
 $('record').onclick=toggleVoice
 $('suggest').onclick=e=>{if(e.target.tagName==='BUTTON')send(e.target.textContent)}
+let switchingChat=false
+async function changeChat(route,id){
+ if(switchingChat||!data)return
+ if(phase!=='idle'||session)return toast('请先结束当前对话或停止播放')
+ if(route!=='chat-delete'&&$('input').value.trim()&&!confirm('切换聊天会清空未发送的输入，继续吗？'))return
+ switchingChat=true
+ try{
+  const next=await api(route,{id})
+  show(next)
+  if(route==='chat-delete')await listChats()
+  else{
+   $('conversationList').close()
+   $('input').value='';resize();bottom()
+  }
+ }catch(e){alert(e.message)}
+ finally{switchingChat=false}
+}
+async function listChats(){
+ try{
+  const items=await api('chats')
+  const box=$('pastChats')
+  box.replaceChildren()
+  if(!items.length)box.append(node('p','暂无其他聊天','help'))
+  for(const item of items){
+   const row=node('div')
+   const open=action(item.title,()=>changeChat('chat-open',item.id))
+   open.append(node('small',new Date(item.at).toLocaleString()))
+   const remove=action('删除',()=>{
+    if(confirm('删除这段聊天？删除后无法恢复。'))changeChat('chat-delete',item.id)
+   })
+   remove.className='removeChat'
+   row.append(open,remove);box.append(row)
+  }
+  if(!$('conversationList').open)$('conversationList').showModal()
+ }catch(e){err(e)}
+}
+$('newChat').onclick=()=>changeChat('chat-new')
+$('switchChat').onclick=listChats
+$('closeChats').onclick=()=>$('conversationList').close()
+
+let syncTimer,syncing=false
+function onEditorReturn(){
+ clearTimeout(syncTimer)
+ syncTimer=setTimeout(syncNotes,450)
+}
+async function syncNotes(){
+ if(!data||document.hidden||syncing||session||phase!=='idle')return
+ const visible=$('panel').open&&!$('memPanel').hidden
+ if(visible&&($('notes').querySelector('textarea')||!$('notePreview').hidden))return
+ syncing=true
+ try{
+  const result=await api('memory-sync')
+  if(result?.conflict){
+   if(visible)$('fileHelp').textContent='文件已清空或两边都有修改，请点「预览导入」确认。'
+   else toast('记忆文件有待确认的修改，请打开记忆查看')
+  }else if(result?.memories){
+   data.memories=result.memories
+   if(visible){renderNotes();$('fileHelp').textContent='已同步 '+result.memories.length+' 条记忆'}
+   else toast('已同步记忆文件')
+  }
+ }catch(e){err(e)}
+ finally{syncing=false}
+}
+window.addEventListener('focus',onEditorReturn)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)onEditorReturn()})
 const noteHelp=$('fileHelp').textContent
 function closePreview(){
  $('notePreview').replaceChildren()
@@ -643,7 +709,10 @@ function panel(mem){
  }
  $('panel').showModal();$('panel').scrollTop=0
 }
-$('settings').onclick=()=>panel(false);$('memory').onclick=()=>panel(true)
+$('settings').onclick=()=>panel(false);$('memory').onclick=()=>{
+ panel(true)
+ if($('panel').open&&!$('memPanel').hidden)openNotes('')
+}
 $('close').onclick=()=>$('panel').close()
 $('panel').onclose=()=>{
  clearInterval(powerTimer)
@@ -691,7 +760,7 @@ $('config').onsubmit=async e=>{
  }catch(e){err(e);$('panelError').scrollIntoView({block:'nearest'})}
 }
 $('clear').onclick=async()=>{
- if(!confirm('清空本机聊天记录？已保存的记忆会保留。'))return
+ if(!confirm('清空当前聊天？其他聊天和已保存的记忆会保留。'))return
  try{show(await api('clear'));$('panel').close()}catch(e){err(e)}
 }
 $('exit').onclick=async()=>{
@@ -721,6 +790,7 @@ status('idle')
 character.init()
 api('state').then(d=>{
  show(d)
+ onEditorReturn()
  if(voice)standby()
  else if(usingSeed()&&d.voice.startVoice)tab(true)
 }).catch(err)

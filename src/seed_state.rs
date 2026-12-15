@@ -93,11 +93,11 @@ impl App {
         if key.is_empty() {
             return Err("请在语音设置中填写 Seeduplex API Key 并保存".into());
         }
-        Ok((
-            key.clone(),
-            instructions(data),
-            data.voice.seed_voice.clone(),
-        ))
+        let mut prompt = instructions(data);
+        if self.device.is_some() {
+            prompt.push_str("用户直接要求调节音量、静音、恢复声音或亮度时，只提示需在设备上确认，绝不声称已经操作成功。\n");
+        }
+        Ok((key.clone(), prompt, data.voice.seed_voice.clone()))
     }
 
     /// Commit finalized transcripts once per turn. The transport supplies
@@ -140,6 +140,15 @@ impl App {
             *self.last_voice.lock().unwrap() = None;
         }
         let mut result = self.view(&store.data);
+        // Only a finalized, uninterrupted turn can propose an operation.
+        // Keep the actual spoken transcript separate from the local prompt.
+        if let Some(device) = self
+            .device
+            .as_ref()
+            .filter(|d| !hangup && !text.is_empty() && note.is_none() && d.candidate(user))
+        {
+            result["deviceRequest"] = json!(device.propose(user, None));
+        }
         result["hangup"] = json!(hangup);
         if let Some(error) = memory_error {
             result["memoryError"] = json!(error);

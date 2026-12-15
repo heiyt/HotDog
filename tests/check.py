@@ -147,6 +147,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(call('state')['messages'])==2
         stop();spawn()
         assert call('state')['memories']==['喜欢蓝色']
+        first=call('state')['messages']
+        assert first and call('chats')==[]
+        for _ in range(2):
+            assert not call('chat-new')['messages']
+        assert len(call('chats'))==1
+        b=call('chat',dict(id='second',text='记住：喜欢咖啡'))
+        assert len(b['messages'])==2
+        stop();spawn()
+        assert call('state')['messages']==b['messages']
+        assert len(call('chats'))==1
+        a=call('chat-open',dict(id=call('chats')[0]['id']))
+        assert a['messages']==first and a['memories']==['喜欢蓝色','喜欢咖啡']
+        stop();spawn()
+        assert call('state')['messages']==first
+        call('chat-delete',dict(id=call('chats')[0]['id']))
+        assert call('chats')==[]
+        call('forget',dict(text='喜欢咖啡'))
+        print('PASS: manual chats, shared memory, restart and switch')
         before=call('state')['messages']
         for voice in (False,True):
             try:

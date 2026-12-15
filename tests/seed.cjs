@@ -102,6 +102,7 @@ async function main(){
    await page.waitForTimeout(450)
   }
   const ready=()=>page.waitForSelector('#voice[data-state=conversation][data-phase=idle]')
+  await page.route('**/api/memory-open',r=>r.fulfill({json:{path:'记忆.txt'}}))
   await page.goto(app.href)
   await page.waitForFunction(()=>document.querySelector('#mode').textContent==='未配置模型')
   await config()

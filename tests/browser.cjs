@@ -303,6 +303,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
  console.log('PASS: audio-driven mouth with silence, greetings, fan noise endpoint, timed-out ASR')
  await page.click('#chatTab')
  if(process.env.TEST_AUDIO)await checkModels(page)
+await page.route('**/api/memory-open',r=>r.fulfill({json:{path:'记忆.txt'}}))
  await page.click('#memory');await page.fill('#note','下午散步');await page.click('#newNote button')
  await page.locator('#notes').getByText('下午散步').waitFor()
  await page.click('#close')

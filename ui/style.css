@@ -91,6 +91,17 @@ h2{font-size:22px;font-weight:600}
 #voice[data-state=conversation] #record svg{fill:currentColor;stroke-width:0}
 #voiceHint{font-size:14px;line-height:1.5;max-width:100%;overflow-wrap:anywhere}
 
+#chatTools,#pastChats>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#chatTools{padding:3px 18px;font-size:14px;color:var(--purple)}
+#chatTools button,#pastChats button{padding:8px 6px}
+#switchChat{min-width:0;display:flex;gap:6px;color:var(--ink)}
+#chatTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#newChat,#pastChats .removeChat{flex:none}
+#pastChats>div{border-top:1px solid #ecebf3;padding:5px 0}
+#pastChats button:first-child{text-align:left;flex:1;min-width:0;overflow-wrap:anywhere}
+#pastChats small{display:block;font-size:12px;color:#706d83;margin-top:4px}
+#pastChats .removeChat{color:#af334b;font-size:13px}
+@media(max-height:520px){#chatTools button{padding-block:3px}}
 .timings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .timings label{margin:0;font-size:13px}
 #voiceOptions[data-engine=seeduplex] > :not(summary,#engineChoice,#seedSettings,#audioFilters,.timings),

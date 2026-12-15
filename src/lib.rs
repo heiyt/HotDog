@@ -41,7 +41,14 @@ struct Pending {
     id: Arc<str>,
     preview: Option<Value>,
 }
+/// Optional native-only capability. Implementations may request confirmation
+/// but must never perform a device operation directly from a model reply.
+pub trait DeviceRequests: Send + Sync {
+    fn candidate(&self, user: &str) -> bool;
+    fn propose(&self, user: &str, intent: Option<&str>) -> String;
+}
 pub struct App {
+    device: Option<Box<dyn DeviceRequests>>,
     store: Mutex<Store>,
     robot: robot::Robot,
     pub quit: AtomicBool,
@@ -76,6 +83,10 @@ fn preview_end(raw: &str, scanned: &mut usize) -> Option<usize> {
     })
 }
 impl App {
+    pub fn with_device_requests(mut self, device: impl DeviceRequests + 'static) -> Self {
+        self.device = Some(Box::new(device));
+        self
+    }
     pub fn startup_voice(&self) -> (bool, bool) {
         let store = self.store.lock().unwrap();
         let voice = &store.data.voice;
@@ -100,6 +111,7 @@ impl App {
     }
     pub fn with_vault(dir: &Path, vault: Option<Vault>) -> Result<Self> {
         Ok(Self {
+            device: None,
             store: Mutex::new(Store::open(dir, vault)?),
             robot: robot::Robot::new(),
             quit: AtomicBool::new(false),
@@ -163,7 +175,17 @@ impl App {
         }
         let note = memory_note(text);
         let goodbye = voice && note.is_none() && farewell::direct(text, &snapshot.name);
-        let response = if goodbye {
+        let device = self
+            .device
+            .as_ref()
+            .filter(|d| !goodbye && note.is_none() && d.candidate(text));
+        let response = if device.is_some() {
+            if snapshot.services.chat.url.is_empty() {
+                Ok((String::new(), Tone::new("neutral", 0)))
+            } else {
+                providers::device_intent(&snapshot.services.chat, text)
+            }
+        } else if goodbye {
             Ok(("好，下次见！".into(), Tone::new("happy", 40)))
         } else if note.is_some() {
             Ok((
@@ -203,6 +225,10 @@ impl App {
         }
         *act = None;
         let (mut reply, tone) = response?;
+        if let Some(device) = device {
+            let intent = (!snapshot.services.chat.url.is_empty()).then_some(reply.as_str());
+            reply = device.propose(text, intent);
+        }
         let mut hangup = goodbye;
         if voice {
             if let Some(rest) = reply.strip_prefix("[end]") {
@@ -223,7 +249,9 @@ impl App {
         if let Some(s) = note {
             snapshot.remember(s)?
         }
-        let source = if goodbye {
+        let source = if device.is_some() {
+            "设备操作".into()
+        } else if goodbye {
             "本地告别".into()
         } else if note.is_some() {
             "本地记忆".into()
@@ -306,8 +334,27 @@ impl App {
             return Err("请先等回复完成或点停止".into());
         }
         let mut st = self.store.lock().unwrap();
+        if path == "/api/chats" {
+            return Ok(st.chat_list());
+        }
+        if matches!(
+            path,
+            "/api/chat-new" | "/api/chat-open" | "/api/chat-delete"
+        ) {
+            let id = if path == "/api/chat-new" {
+                None
+            } else {
+                Some(field(v, "id")?)
+            };
+            st.change_chat(id, path == "/api/chat-delete")?;
+            *self.last_voice.lock().unwrap() = None;
+            return Ok(self.view(&st.data));
+        }
+        if path == "/api/memory-sync" {
+            return memory::sync(&mut st);
+        }
         if matches!(path, "/api/memory-open" | "/api/memory-preview") {
-            return memory::file_action(&st, path, v);
+            return memory::file_action(&mut st, path, v);
         }
         let mut next = st.data.clone();
         match path {
@@ -356,7 +403,11 @@ impl App {
                     next.expressive = enabled
                 }
             }
-            "/api/memory-apply" => memory::apply(&st, &mut next, v)?,
+            "/api/memory-apply" => {
+                memory::apply(&st, &mut next, v)?;
+                memory::save_synced(&mut st, next)?;
+                return Ok(self.view(&st.data));
+            }
             "/api/memory-edit" => memory::edit(&mut next, field(v, "old")?, field(v, "text")?)?,
             "/api/remember" => next.remember(field(v, "text")?)?,
             "/api/forget" => {

@@ -1,79 +1,117 @@
 <p align="center">
-  <img src="docs/icon.png" width="88" alt="热狗的小狗图标">
+  <img src="docs/icon.png" width="96" alt="热狗的小狗头像">
 </p>
+
 <h1 align="center">热狗 · HotDog</h1>
+
+<p align="center"><strong>一个能和你说话、记住约定，还能带动机器人表情的桌面伙伴。</strong></p>
+
 <p align="center">
-  用 Rust 写的机器人伙伴，能语音聊天、记住约定，还能控制表情和口型。
-</p>
-<p align="center">
-  <strong>6.0</strong> · Windows · Linux ARM64 · Android
-</p>
-<p align="center">
-  <a href="使用指南.md">使用指南</a> ·
-  <a href="docs/语音与服务.md">语音配置</a> ·
-  <a href="docs/硬件与形象.md">形象与硬件</a> ·
-  <a href="docs/开发指南.md">开发指南</a>
+  <a href="https://github.com/heiyt/HotDog/releases/tag/v7.1.0"><img alt="下载 7.1" src="https://img.shields.io/badge/下载-v7.1.0-6857df?style=flat-square"></a>
+  <img alt="Rust 核心" src="https://img.shields.io/badge/core-Rust-31304b?style=flat-square">
+  <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache_2.0-218975?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="docs/voice-6.0.png"><img src="docs/voice-6.0.png" width="31%" alt="小麦在语音页等待唤醒"></a>
-  <a href="docs/chat-6.0.png"><img src="docs/chat-6.0.png" width="31%" alt="文字对话中，小麦记得周六去海边看日出的约定"></a>
-  <a href="docs/mint-6.0.png"><img src="docs/mint-6.0.png" width="31%" alt="导入薄荷猫形象并将伙伴改名为薄荷"></a>
+  <a href="#下载">下载</a>　·　<a href="#第一次对话">第一次对话</a>　·　<a href="#在开发板上运行">无桌面语音</a>　·　<a href="docs/硬件与形象.md">自定义形象与控制板</a>　·　<a href="native/README.md">安装与构建</a>
 </p>
 
-在文字页告诉小麦「记住：周六去海边看日出」，下次问「你还记得什么？」就能看到这条约定。切到语音页，叫醒它或点一下麦克风就能开聊。说话时它会动嘴、做表情，聊天记录留在文字页。
+<p align="center">
+  <img src="docs/winui-home-7.1.png" width="72%" alt="Windows 原生版首页，顶部可切换文字与语音，底部是输入框">
+  <img src="docs/compose-7.1.png" width="24.5%" alt="Android Compose 版竖屏首页">
+</p>
+<p align="center"><sub>7.1 实际界面 · Windows WinUI 3 和 Android Jetpack Compose</sub></p>
 
-## 先试一试
+## 下载
 
-**体验记忆和形象不需要 API Key 或控制板。** 克隆仓库后，在装有 Rust 和本机编译工具的 Windows 或 Linux 电脑上运行下面的命令。Windows 还需要 MSVC 和 Windows SDK，详见[开发指南](docs/开发指南.md)。
+| 平台 | 7.1.0 安装包 | 打开方式 |
+| --- | --- | --- |
+| Windows x64 | [下载 ZIP · 103.5 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-windows-x64.zip) | 完整解压，双击 `HotDog.exe` |
+| Linux ARM64 | [下载 tar.gz · 10.1 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-linux-arm64.tar.gz) | 图形界面用 `hotdog-ui`，无桌面用 `hotdog-core` |
+| Android ARM64 | [下载 APK · 15.9 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-android-arm64.apk) | Android 8.0 以上，允许安装本地 APK |
+
+[完整发布页](https://github.com/heiyt/HotDog/releases/tag/v7.1.0) · [SHA-256 校验值](https://github.com/heiyt/HotDog/releases/download/v7.1.0/SHA256SUMS.txt) · [桌面版可选声纹模型](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-speaker-optional.zip)
+
+> 升级时先退出旧版并备份个人数据，把新版解压到新目录。Windows 包已含运行库，请保留整个文件夹。Android 沿用本地调试签名，签名不匹配时请先保留旧版和数据。
+
+## 第一次对话
+
+<table>
+<tr>
+<td width="49%"><img src="docs/winui-voice-7.1.png" alt="语音页的热狗形象和开始对话按钮"></td>
+<td>
+
+**想先说句话？**
+
+在设置里选择「豆包实时语音」，填入豆包语音 API Key，选一个音色并保存。进入语音页点击麦克风，或设置「你好热狗」后用声音唤醒。
+
+**想用喜欢的文字模型？**
+
+选择 DeepSeek 预设或填写 OpenAI 兼容接口的完整地址、模型名和密钥。经典语音还需要配置语音识别和合成，可以用硅基流动预设。
+
+</td>
+</tr>
+</table>
+
+| 你可以试试 | 热狗会做什么 |
+| --- | --- |
+| “等一下，我换个说法。” | 支持插话打断。说完“拜拜”后，尝试道别并结束本次对话。 |
+| “记住：我喜欢打篮球。” | 保存为本地记忆。点「记忆」可以核对、修改或删除，也可打开文本文件。 |
+| 点击「＋」开始新话题 | 新建聊天，保留历史和共享记忆。重启后继续上次聊天。 |
+| 在设置里导入[薄荷猫](characters/薄荷猫) | 换掉默认小狗，角色根据情绪和播放音量改变表情与嘴型。 |
+| “把声音调小一点。” | 桌面版先显示操作，确认后才执行。支持音量、静音、恢复声音和亮度，需硬件支持。 |
+
+对话服务需要自己的账号和密钥，可能产生费用。聊天、记忆和设置保存在设备上。唤醒词检测在本机完成，开始联网对话后，音频、输入和相关上下文会按所选模式发送给服务商。
+
+## 在开发板上运行
+
+泰山派、树莓派和 Radxa 可先用 `uname -m` 检查系统，选择 **aarch64 + glibc**。语音核心依赖 ALSA，桌面界面另需 GTK 4.6 以上和中文字体。
 
 ```sh
-git clone https://github.com/heiyt/HotDog.git
-cd HotDog
-cargo run --release --locked
+tar -xzf HotDog-7.1.0-linux-arm64.tar.gz
+cd hotdog7
+./hotdog-core --devices
+./hotdog-ui
 ```
 
-文字聊天和经典语音需要先在设置中配置对话模型。未配置时只提示设置，不生成预设回答。豆包全双工语音可独立使用。
+没有桌面时，先按[终端配置指南](native/README.md#无桌面首次配置)填写服务密钥，再运行下面两条命令。
 
-| 想体验的功能 | 从哪里开始 |
+```sh
+./hotdog-core --set-voice seeduplex 你好热狗
+./hotdog-core --voice
+```
+
+**Linux 关闭窗口后，语音核心仍可运行。** 在相同用户的另一个终端执行 `./hotdog-core --status` 查看状态，`--stop` 关闭麦克风，`--shutdown` 退出后台。只想在终端打字，可以先退出后台，单独运行 `./hotdog-core --cli`。
+
+## 从屏幕到机器人
+
+```mermaid
+flowchart TB
+  W[Windows · WinUI 3] -->|C ABI| R
+  L[Linux · GTK 4] -->|Unix socket| R
+  A[Android · Compose] -->|JNI| R
+  T[Linux 无桌面 / 终端] --> R
+  R[共享 Rust 核心] <--> M[本地聊天和记忆]
+  R <--> V[豆包实时语音 / 经典语音与文字模型]
+  R -->|Windows / Linux| B[串口或 Linux cppbox 适配器]
+  B --> E[ESP32 · 表情和口型]
+  E -. 电流与功率 .-> B
+```
+
+默认使用模拟控制板。串口和 cppbox 已预留表情、嘴型、整机电流和功率接口，实际动作需要配套固件和校准。[查看协议草案与形象包格式](docs/硬件与形象.md)。
+
+## 参与开发
+
+| 目录 | 内容 |
 | --- | --- |
-| 给伙伴取名 | 在「设置 → 伙伴名字」里输入“小麦”并保存，左上角、问候语和聊天署名会同步更新 |
-| 换成薄荷猫 | 在「设置 → 应用内形象」中同时导入[示例目录](characters/薄荷猫)里的三个文件，名字和记忆会保留 |
-| 文字对话 | 在「设置 → 对话模型」选择 DeepSeek 预设，或填写兼容接口，输入密钥后保存 |
-| 连续语音 | 在「设置 → 语音对话」选豆包 Seeduplex，或为经典模式分别配置识别、对话和合成 |
-| 接实体机器人 | 先在「控制板与本地数据」试用模拟表情，再按[串口协议](docs/硬件与形象.md)接入控制器 |
+| [src](src) | 对话、记忆、密钥管理、服务适配与硬件协议 |
+| [native/src](native/src) | 实时音频、唤醒、打断、Linux 后台与 GTK 4、平台接口 |
+| [native/windows](native/windows) · [native/mobile](native/mobile) | WinUI 3 / C# 和 Jetpack Compose / Kotlin |
+| [characters](characters) · [audio](audio) | 形象包、语音模型与许可 |
+| [tests](tests) · [native/src/integration.rs](native/src/integration.rs) | 模拟服务、兼容性与语音回归测试 |
 
-## 两种语音模式
+7.1 的构建入口在 [native](native/README.md#从源码构建)。根目录的 Web 界面与旧 Android 工程保留用于兼容性验证。提交问题时请附平台、版本、复现步骤和脱敏错误信息，勿上传 API Key、个人记忆或声纹。
 
-| 对比项 | 豆包 Seeduplex | 经典模式 |
-| --- | --- | --- |
-| 适合 | 想在对方说话时直接插话 | 想自己选择识别、对话和朗读服务 |
-| 语音通路 | 一个实时语音接口，持续收发音频 | 语音分段转写，模型生成回答，按句朗读 |
-| 有唤醒词时 | 本机检测唤醒词，唤醒后才接通豆包 | 需要先转写，待唤醒时也可能发送音频并计费 |
-| 不填唤醒词 | 点麦克风开始，待机时不开麦 | 点麦克风开始，待机时不开麦 |
+---
 
-两种模式均可设置等待时间。说「拜拜」后，热狗会在道别播放完后结束通话。降噪和声纹筛选可选，无法保证消除旁人的声音。详见[配置步骤、数据发送范围和排障](docs/语音与服务.md)。
-
-## 运行平台
-
-| 平台 | 使用方式 | 设备接入 |
-| --- | --- | --- |
-| Windows x64 | 独立窗口或本机浏览器 | 串口 |
-| Linux ARM64 | 图形桌面，或用 `./热狗 --cli` 在终端对话 | 串口或自备 cppbox 适配器 |
-| Android 8.0+ ARM64 | WebView 界面，支持横竖屏，语音需要前台运行 | 屏幕表情，控制板模拟 |
-
-仓库包含源代码和语音模型。已有安装包请看[启动与升级](使用指南.md)，自行生成 APK 或 Linux 程序请看[构建步骤](docs/开发指南.md)。Linux 终端支持文字、记忆和动作指令，语音需要图形界面。
-
-**硬件进度**　桌面端可以输出表情和嘴型指令。控制板 v1 的开合度、电流和功率协议已用模拟设备测试，ESP32 固件和 cppbox 适配器需自行实现。实机验证范围见[测试记录](docs/审查与验证-6.0.md)。
-
-## 数据与隐私
-
-聊天和记忆保存在本机。联网对话会把当前输入、部分历史和记忆发给所选服务。设置页保存的 API Key 会在本机加密。请勿提交个人配置、声纹、密钥或聊天记录。
-
-## 许可证
-
-Copyright 2026 heiyt and HotDog contributors
-
-热狗的自有代码采用 [Apache License 2.0](LICENSE)（`Apache-2.0`）。允许修改、商用和闭源集成。再分发时请随附许可证，保留适用的版权和归属声明，并在改动过的文件中注明修改。
-
-第三方依赖、语音模型、运行库和字典仍按各自的许可使用。随附语音资源的来源和许可见[来源清单](audio/SOURCES.txt)及[第三方许可文件](audio)。
+Copyright 2026 heiyt and HotDog contributors. 自有代码采用 [Apache License 2.0](LICENSE)。第三方模型与依赖按各自许可分发，详见[资源来源](audio/SOURCES.txt)和[许可文件](audio)。
