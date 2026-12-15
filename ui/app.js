@@ -120,7 +120,7 @@ function updateMode(){
  const seed=voice&&usingSeed()
  const url=data.services.chat.url
  const missing=seed?!data.keyed.seeduplex:deepseek(url)&&!data.keyed.chat
- $('mode').textContent=missing?'缺少密钥':seed?'豆包实时语音':url?(deepseek(url)?'DeepSeek':'API 模式'):'离线演示'
+ $('mode').textContent=missing?'缺少密钥':seed?'豆包实时语音':url?(deepseek(url)?'DeepSeek':'API 模式'):'未配置模型'
  $('mode').classList.toggle('online',!missing&&(seed||!!url))
 }
 let unreadableKeys=false
@@ -134,7 +134,8 @@ function show(d){
  $('brand').textContent=$('brand').title=d.name||'热狗'
  $('hello').textContent='嗨，我是'+d.name
  $('input').placeholder='和'+d.name+'说点什么…'
- $('intro').textContent=online?'今天想聊点什么？':'试试下面的对话，或在设置里连接你的模型。'
+ $('intro').textContent=online?'今天想聊点什么？':'请先在设置中配置对话模型并保存。'
+ $('suggest').hidden=!online
  $('suggest').firstChild.textContent='你好，'+d.name
  if(!session)voiceStatus()
  document.body.dataset.mood=d.mood
@@ -569,7 +570,7 @@ function panel(mem){
   for(const [id,[title,path]] of Object.entries(services)){
    const p=data.services[id],section=node('details')
    const stored='已设置密钥'
-   const summary=node('summary',title+'  ·  '+(data.keyed[id]?stored:p.url?'未设置密钥':id==='chat'?'离线演示':'未配置'))
+   const summary=node('summary',title+'  ·  '+(data.keyed[id]?stored:p.url?'未设置密钥':'未配置'))
    section.append(summary)
    if(id==='chat'){
     section.append(action('填入 DeepSeek 预设',()=>{
@@ -606,7 +607,7 @@ function panel(mem){
     result.textContent=''
     const reuse=data.keyed[id]&&url.value.trim()===p.url&&key.dataset.remove!=='1'
     key.placeholder=reuse?'••••••••  留空沿用原密钥':'粘贴 API Key'
-    summary.textContent=title+'  ·  '+(key.value?'待保存':key.dataset.remove==='1'?'保存后删除':reuse?stored:url.value?'未设置密钥':id==='chat'?'离线演示':'未配置')
+    summary.textContent=title+'  ·  '+(key.value?'待保存':key.dataset.remove==='1'?'保存后删除':reuse?stored:url.value?'未设置密钥':'未配置')
    }
    url.oninput=changed
    key.oninput=()=>{delete key.dataset.remove;changed()}
@@ -686,7 +687,7 @@ $('config').onsubmit=async e=>{
   if(window.HotDogAndroid)window.HotDogAndroid.bootNotice(!!data.voice.startVoice)
   $('panel').close()
   if(usingSeed())toast(data.keyed.seeduplex?'已保存 · 豆包实时语音':'已保存 · 尚未设置豆包语音密钥')
-  else toast(deepseek(p.chat.url)&&!data.keyed.chat?'缺少 DeepSeek 密钥，请重新填写':Object.values(data.keyed).some(Boolean)?'设置已保存 · 密钥重启后仍可用':!p.chat.url?'已保存 · 离线演示':'设置已保存')
+  else toast(deepseek(p.chat.url)&&!data.keyed.chat?'缺少 DeepSeek 密钥，请重新填写':Object.values(data.keyed).some(Boolean)?'设置已保存 · 密钥重启后仍可用':'设置已保存')
  }catch(e){err(e);$('panelError').scrollIntoView({block:'nearest'})}
 }
 $('clear').onclick=async()=>{

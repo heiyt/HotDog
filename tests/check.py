@@ -147,8 +147,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(call('state')['messages'])==2
         stop();spawn()
         assert call('state')['memories']==['喜欢蓝色']
-        demo=call('chat',{'id':'demo','text':'一个测试问题'})
-        assert demo['messages'][-1]['source']=='离线演示'
+        before=call('state')['messages']
+        for voice in (False,True):
+            try:
+                call('chat',dict(id='missing',text='你好',voice=voice,stream=voice))
+                raise AssertionError('unexpected local reply')
+            except urllib.error.HTTPError as exc:
+                assert exc.code==400 and '配置对话模型' in json.load(exc)['error']
+            assert call('state')['messages']==before
+        # Simulate upgrading an old profile. Demo turns remain visible but never reach the model.
+        stop()
+        path=pathlib.Path(tmp,'state.json')
+        saved=json.loads(path.read_text(encoding='utf8'))
+        saved['messages'].extend([dict(role='user',text='旧问题',at=1,mood='neutral'),
+            dict(role='assistant',source='离线演示',text='旧版离线演示',at=2,mood='happy')])
+        path.write_text(json.dumps(saved),encoding='utf8')
+        spawn()
+        assert call('state')['messages'][-1]['source']=='离线演示'
         probe=dict(url=f'http://127.0.0.1:{mock.server_port}/probe',model='mock',key='TEST-ONLY')
         assert call('test-chat',{'services':{'chat':probe}})['reply']=='OK'
         assert calls==['/probe']

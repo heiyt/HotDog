@@ -103,7 +103,7 @@ async function main(){
   }
   const ready=()=>page.waitForSelector('#voice[data-state=conversation][data-phase=idle]')
   await page.goto(app.href)
-  await page.waitForFunction(()=>document.querySelector('#mode').textContent==='离线演示')
+  await page.waitForFunction(()=>document.querySelector('#mode').textContent==='未配置模型')
   await config()
   assert.equal(await page.inputValue('#voiceEngine'),'classic')
   await page.fill('#wakeWord','你好热狗')

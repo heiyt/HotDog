@@ -227,8 +227,6 @@ impl App {
             "本地告别".into()
         } else if note.is_some() {
             "本地记忆".into()
-        } else if snapshot.services.chat.url.is_empty() {
-            "离线演示".into()
         } else {
             format!("API · {}", snapshot.services.chat.model)
         };
@@ -332,10 +330,7 @@ impl App {
                 if p.chat.url.trim().is_empty()
                     && (!p.chat.key.is_empty() || !p.chat.model.is_empty())
                 {
-                    return Err(
-                        "对话接口地址为空，请选择 DeepSeek 预设，或清空这一组设置后使用离线演示"
-                            .into(),
-                    );
+                    return Err("对话接口地址为空，请选择 DeepSeek 预设，或清空这一组设置".into());
                 }
                 for (name, endpoint) in [("语音识别", &p.asr), ("语音合成", &p.tts)] {
                     if endpoint.url.trim().is_empty() && !endpoint.key.trim().is_empty() {

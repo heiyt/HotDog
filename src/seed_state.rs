@@ -26,8 +26,7 @@ fn instructions(data: &Data) -> String {
         let _ = writeln!(prompt, "记忆 · {}", excerpt(note, 64));
     }
     for m in data.messages.iter().rev().take(6).rev() {
-        if matches!(m.source.as_str(), "离线演示" | "本地记忆") || spoken_note(&m.text).is_some()
-        {
+        if m.is_local_reply() || spoken_note(&m.text).is_some() {
             continue;
         }
         let who = if m.role == "user" { "用户" } else { "你" };

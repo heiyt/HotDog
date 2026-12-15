@@ -25,7 +25,7 @@
 
 ## 先试一试
 
-**体验文字、记忆和形象不需要 API Key 或控制板。** 克隆仓库后，在装有 Rust 和本机编译工具的 Windows 或 Linux 电脑上运行下面的命令。Windows 还需要 MSVC 和 Windows SDK，详见[开发指南](docs/开发指南.md)。
+**体验记忆和形象不需要 API Key 或控制板。** 克隆仓库后，在装有 Rust 和本机编译工具的 Windows 或 Linux 电脑上运行下面的命令。Windows 还需要 MSVC 和 Windows SDK，详见[开发指南](docs/开发指南.md)。
 
 ```sh
 git clone https://github.com/heiyt/HotDog.git
@@ -33,7 +33,7 @@ cd HotDog
 cargo run --release --locked
 ```
 
-首次启动使用本地规则演示。试试上面的两句话，或打开「记忆」编辑内容。想自由聊天时，再接入对话模型。
+文字聊天和经典语音需要先在设置中配置对话模型。未配置时只提示设置，不生成预设回答。豆包全双工语音可独立使用。
 
 | 想体验的功能 | 从哪里开始 |
 | --- | --- |

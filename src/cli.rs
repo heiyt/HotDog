@@ -45,7 +45,7 @@ fn execute(app: &App, line: &str) -> Result<String> {
             let v = state()?;
             let chat = &v["services"]["chat"];
             let model = if string(&chat["url"]).is_empty() {
-                "本地演示"
+                "未配置对话模型"
             } else {
                 string(&chat["model"])
             };

@@ -8,6 +8,26 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+impl Message {
+    // Older profiles may contain unlabelled demo replies. Keep them out of model context.
+    pub fn is_local_reply(&self) -> bool {
+        self.role == "assistant"
+            && (matches!(self.source.as_str(), "离线演示" | "本地记忆")
+                || (self.source.is_empty()
+                    && (self.text.contains("我现在用本地规则演示对话")
+                        || self.text.starts_with("收到啦。当前是离线演示")
+                        || self.text.starts_with("我的记忆里有这些内容：")
+                        || self.text.starts_with("还没有保存的记忆。试试说")
+                        || matches!(
+                            self.text.as_str(),
+                            "先歇一会儿吧。我在这里陪你。"
+                                | "听到这个好消息，我也想笑了！"
+                                | "好呀，眨一下眼睛。"
+                                | "好，我把它放进记忆里了。"
+                        ))))
+    }
+}
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
