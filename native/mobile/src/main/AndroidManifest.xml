@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <application android:label="热狗" android:allowBackup="false" android:usesCleartextTraffic="false"
-        android:extractNativeLibs="true" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher"
+        android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider android:name=".Bridge$MemoryProvider" android:authorities="org.animehead.xiaowei.memory"
             android:exported="false" android:grantUriPermissions="true"/>
@@ -21,5 +21,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity-alias android:name=".OpenVoice" android:targetActivity=".MainActivity"
+            android:exported="false"/>
     </application>
 </manifest>

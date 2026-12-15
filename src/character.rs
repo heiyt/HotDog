@@ -3,7 +3,7 @@ use crate::{state::write_atomic, Result};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -42,8 +42,12 @@ pub fn handle(state: &Path, request: &Value) -> Result<Value> {
             {
                 return Err("形象包格式不正确".into());
             }
-            write_atomic(&path, |w| Ok(serde_json::to_writer(w, skin)?))
-                .map_err(|_| "保存形象包失败")?;
+            // Validate the exact bytes that "get" will read, including JSON escapes.
+            let encoded = serde_json::to_vec(skin).map_err(|_| "形象包格式不正确")?;
+            if encoded.len() > LIMIT {
+                return Err("形象包过大".into());
+            }
+            write_atomic(&path, |w| w.write_all(&encoded)).map_err(|_| "保存形象包失败")?;
             Ok(json!({"ok":true}))
         }
         _ => Err("未知形象操作".into()),
@@ -53,6 +57,25 @@ pub fn handle(state: &Path, request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn encoded_size_limit_preserves_the_previous_character() {
+        let dir = std::env::temp_dir().join(crate::token());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("state.json");
+        let save = |skin: &Value| handle(&path, &json!({"op":"save","skin":skin}));
+        // Quotes in the SVG double in size when stored as a JSON string.
+        let svg = format!("<svg><title>{}</title></svg>", "\"".repeat(100_000));
+        let mut skin = json!({"rig":{"version":1},"body":svg,"icon":"<svg/>"});
+        let padding = LIMIT - serde_json::to_vec(&skin).unwrap().len();
+        skin["icon"] = json!(" ".repeat(padding) + "<svg/>");
+        save(&skin).unwrap();
+        let mut larger = skin.clone();
+        larger["icon"] = json!(" ".repeat(padding + 1) + "<svg/>");
+        assert!(save(&larger).is_err());
+        assert_eq!(handle(&path, &json!({"op":"get"})).unwrap(), skin);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn save_read_invalid_reset() {
         let dir = std::env::temp_dir().join(crate::token());

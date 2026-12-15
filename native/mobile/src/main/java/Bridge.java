@@ -1,26 +1,16 @@
 package org.animehead.xiaowei;
 
-import android.Manifest;
-import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
-import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
-import android.util.Base64;
-import android.view.View;
-import android.widget.FrameLayout;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.concurrent.*;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.util.Arrays;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import java.security.KeyStore;
@@ -59,6 +49,7 @@ public final class Bridge {
     }
     private static final int NOTICE=53;
     public static final String CHANNEL="hotdog_voice_login";
+    public static final String WAIT="org.animehead.xiaowei.WAIT";
     public static final class BootReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context c,Intent event){
             if(!Intent.ACTION_BOOT_COMPLETED.equals(event.getAction()) ||
@@ -66,7 +57,7 @@ public final class Bridge {
             NotificationManager manager=c.getSystemService(NotificationManager.class);
             if(!manager.areNotificationsEnabled())return;
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"开机语音提醒",NotificationManager.IMPORTANCE_LOW));
-            Intent open=new Intent(c,MainActivity.class).setAction("org.animehead.xiaowei.WAIT")
+            Intent open=new Intent(WAIT).setClassName(c, c.getPackageName()+".OpenVoice")
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent action=PendingIntent.getActivity(c,NOTICE,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             Notification message=new Notification.Builder(c,CHANNEL)

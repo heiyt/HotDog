@@ -24,14 +24,22 @@ fn addresses() -> Result<Vec<std::net::SocketAddr>> {
     resolve::addresses().map(|v| v.0)
 }
 
+// A running worker can still be loading the wake model or opening the mic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    #[default]
+    Preparing,
+    Waiting,
+    Requested,
+    Active,
+}
+
 #[derive(Default)]
 pub struct Control {
     stop: AtomicBool,
     hangup: AtomicBool,
-    direct: AtomicBool,
-    pub waiting: AtomicBool,
+    stage: Mutex<(Stage, String)>,
     pub level: AtomicU32,
-    pub phase: Mutex<String>,
     pub mood: Mutex<String>,
     pub dirty: AtomicBool,
     console: bool,
@@ -40,7 +48,14 @@ impl Control {
     pub fn new(console: bool, direct: bool) -> Self {
         Self {
             console,
-            direct: AtomicBool::new(direct),
+            stage: Mutex::new((
+                if direct {
+                    Stage::Requested
+                } else {
+                    Stage::Preparing
+                },
+                "正在准备语音".into(),
+            )),
             ..Default::default()
         }
     }
@@ -48,7 +63,33 @@ impl Control {
         self.stop.store(true, Ordering::Release)
     }
     pub fn start(&self) {
-        self.direct.store(true, Ordering::Release)
+        let mut state = self.stage.lock().unwrap();
+        if matches!(state.0, Stage::Preparing | Stage::Waiting) && !self.stopped() {
+            *state = (Stage::Requested, "正在准备语音".into());
+        }
+    }
+    pub fn progress(&self) -> (Stage, String) {
+        self.stage.lock().unwrap().clone()
+    }
+    fn requested(&self) -> bool {
+        self.stage.lock().unwrap().0 == Stage::Requested
+    }
+    fn arm(&self, word: &str) {
+        let mut state = self.stage.lock().unwrap();
+        // A tap during audio initialization must survive the transition to standby.
+        if state.0 != Stage::Requested {
+            *state = (Stage::Waiting, format!("等待唤醒 · {word}"));
+            if self.console {
+                eprintln!("{}", state.1)
+            }
+        }
+    }
+    fn transition(&self, next: Stage, text: &str) {
+        let mut state = self.stage.lock().unwrap();
+        *state = (next, text.to_owned());
+        if self.console {
+            eprintln!("{}", text.replace(char::is_control, " "))
+        }
     }
     pub fn end_call(&self) {
         self.hangup.store(true, Ordering::Release)
@@ -60,7 +101,8 @@ impl Control {
         self.stop.load(Ordering::Acquire)
     }
     pub fn status(&self, s: &str) {
-        let mut phase = self.phase.lock().unwrap();
+        let mut state = self.stage.lock().unwrap();
+        let phase = &mut state.1;
         if *phase != s {
             if self.console {
                 eprintln!("{}", s.replace(char::is_control, " "))
@@ -171,7 +213,7 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
             return Ok(());
         }
         control.hangup.store(false, Ordering::Release);
-        let direct = control.direct.swap(false, Ordering::AcqRel);
+        let direct = control.requested();
         let wait = !direct && !word.is_empty();
         if !direct && !wait {
             return if first {
@@ -202,9 +244,8 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
         };
         let mut woke = false;
         if let Some(ref mut listener) = wake {
-            control.waiting.store(true, Ordering::Release);
-            control.status(&format!("等待唤醒 · {word}"));
-            while !control.stopped() && !control.direct.swap(false, Ordering::AcqRel) {
+            control.arm(word);
+            while !control.stopped() && !control.requested() {
                 if let Some(frame) = s.audio.read()? {
                     if listener
                         .feed(&frame)
@@ -217,7 +258,6 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
                     thread::sleep(Duration::from_millis(5))
                 }
             }
-            control.waiting.store(false, Ordering::Release);
         }
         drop(wake);
         if control.stopped() {
@@ -225,6 +265,14 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
         }
         s.audio.clear_input();
         *control.mood.lock().unwrap() = "neutral".into();
+        control.transition(
+            Stage::Active,
+            if seed {
+                "正在连接豆包"
+            } else {
+                "我在听"
+            },
+        );
         let result = if seed {
             duplex(
                 &mut s,
@@ -235,6 +283,7 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
         } else {
             classic::talk(&mut s, woke)
         };
+        control.transition(Stage::Preparing, "正在准备语音");
         drop(s);
         if let Err(e) = result {
             if control.stopped() {
@@ -249,6 +298,9 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
             for _ in 0..30 {
                 if control.stopped() {
                     return Ok(());
+                }
+                if control.requested() {
+                    break;
                 }
                 thread::sleep(Duration::from_millis(100));
             }
@@ -268,10 +320,14 @@ enum Event {
     End(Result<()>),
 }
 struct Link {
+    epoch: u64,
     input: Receiver<Message>,
     output: SyncSender<Event>,
 }
 impl protocol::Peer for Link {
+    fn chat_epoch(&self) -> Option<u64> {
+        Some(self.epoch)
+    }
     fn incoming(&mut self) -> Result<Option<Message>> {
         match self.input.try_recv() {
             Ok(m) => Ok(Some(m)),
@@ -311,8 +367,13 @@ fn duplex(
     let app = s.app.clone();
     let ctl = s.control;
     ctl.status("正在连接豆包");
+    let epoch = app.chat_epoch();
     thread::spawn(move || {
-        let mut link = Link { input, output };
+        let mut link = Link {
+            input,
+            output,
+            epoch,
+        };
         let result = protocol::call(
             &app,
             &mut link,
@@ -439,10 +500,33 @@ mod tests {
     use protocol::Peer;
     include!("integration.rs");
     #[test]
+    fn standby_never_masquerades_as_a_call() {
+        let ctl = Control::new(false, false);
+        assert_eq!(ctl.progress().0, Stage::Preparing);
+        ctl.arm("你好热狗");
+        assert_eq!(
+            ctl.progress(),
+            (Stage::Waiting, "等待唤醒 · 你好热狗".into())
+        );
+        ctl.transition(Stage::Active, "我在听");
+        ctl.start();
+        assert_eq!(ctl.progress().0, Stage::Active);
+        ctl.transition(Stage::Preparing, "正在准备语音");
+        assert!(!ctl.requested());
+        ctl.start();
+        ctl.arm("你好热狗");
+        assert_eq!(ctl.progress().0, Stage::Requested);
+        assert!(Control::new(false, true).requested());
+    }
+    #[test]
     fn closed_peer_does_not_start_call() {
         let (tx, input) = mpsc::sync_channel(1);
         let (output, _) = mpsc::sync_channel(1);
-        let mut link = Link { input, output };
+        let mut link = Link {
+            input,
+            output,
+            epoch: 0,
+        };
         assert!(link.incoming().unwrap().is_none());
         drop(tx);
         assert!(matches!(link.incoming(), Ok(Some(Message::Close(_)))));

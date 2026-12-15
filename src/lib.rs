@@ -26,7 +26,7 @@ use state::{Data, Services, Store};
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
 };
@@ -53,6 +53,7 @@ pub struct App {
     robot: robot::Robot,
     pub quit: AtomicBool,
     active: Mutex<Option<Pending>>,
+    chat_epoch: AtomicU64,
     last_voice: Mutex<Option<String>>,
 }
 
@@ -87,6 +88,20 @@ impl App {
         self.device = Some(Box::new(device));
         self
     }
+    /// Capture before spawning a voice job. Validate under the same lock as chat changes.
+    pub fn chat_epoch(&self) -> u64 {
+        self.chat_epoch.load(Ordering::Acquire)
+    }
+    fn check_chat(&self, epoch: Option<u64>) -> Result<()> {
+        if epoch.is_some_and(|n| self.chat_epoch() != n) {
+            return Err("聊天已切换".into());
+        }
+        Ok(())
+    }
+    fn changed_chat(&self) {
+        self.chat_epoch.fetch_add(1, Ordering::Release);
+        *self.last_voice.lock().unwrap() = None;
+    }
     pub fn startup_voice(&self) -> (bool, bool) {
         let store = self.store.lock().unwrap();
         let voice = &store.data.voice;
@@ -116,6 +131,7 @@ impl App {
             robot: robot::Robot::new(),
             quit: AtomicBool::new(false),
             active: Mutex::new(None),
+            chat_epoch: AtomicU64::new(0),
             last_voice: Mutex::new(None),
         })
     }
@@ -149,6 +165,7 @@ impl App {
         let request = Arc::<str>::from(id);
         let mut snapshot = {
             let mut active = self.active.lock().unwrap();
+            self.check_chat(v["chatEpoch"].as_u64())?;
             if active
                 .as_ref()
                 .is_some_and(|p| Some(p.id.as_ref()) != replace)
@@ -347,7 +364,9 @@ impl App {
                 Some(field(v, "id")?)
             };
             st.change_chat(id, path == "/api/chat-delete")?;
-            *self.last_voice.lock().unwrap() = None;
+            if path != "/api/chat-delete" {
+                self.changed_chat();
+            }
             return Ok(self.view(&st.data));
         }
         if path == "/api/memory-sync" {
@@ -438,6 +457,9 @@ impl App {
             st.persist(next, explicit)?;
         } else {
             st.save(next)?;
+            if path == "/api/clear" {
+                self.changed_chat();
+            }
         }
         Ok(self.view(&st.data))
     }

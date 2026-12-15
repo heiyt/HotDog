@@ -17,6 +17,9 @@ use tungstenite::{
     protocol::WebSocketConfig, stream::MaybeTlsStream, Error, HandshakeError, Message, WebSocket,
 };
 pub(super) trait Peer {
+    fn chat_epoch(&self) -> Option<u64> {
+        None
+    }
     fn incoming(&mut self) -> Result<Option<Message>>;
     fn emit(&mut self, event: Value) -> Result<()>;
     fn audio(&mut self, pcm: Vec<u8>) -> Result<()>;
@@ -306,7 +309,7 @@ impl Turn {
         let reply = if interrupted { "" } else { &self.reply };
         let mut hangup = false;
         if !self.greeting && (!self.user.is_empty() || !reply.is_empty()) {
-            let state = app.seed_turn(&self.user, reply)?;
+            let state = app.seed_turn_for(local.chat_epoch(), &self.user, reply)?;
             hangup = !interrupted && state["hangup"] == true;
             local.emit(json!({"type":"state","data":state}))?;
         }

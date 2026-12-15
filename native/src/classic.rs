@@ -244,7 +244,7 @@ pub fn talk(s: &mut Session, woke: bool) -> Result<()> {
                     } else {
                         format!("{previous}，{text}")
                     };
-                    let payload = json!({"id":id,"text":text,"voice":true,"stream":true,"speak":true,"replace":previous_id});
+                    let payload = json!({"id":id,"text":text,"voice":true,"stream":true,"speak":true,"replace":previous_id,"chatEpoch":s.app.chat_epoch()});
                     previous = text;
                     previous_id = id.clone();
                     waiting_reply = true;

@@ -101,6 +101,7 @@ pub fn form(app: &App, changes: Option<&Value>) -> Result<Value> {
         {
             return Err("登录待唤醒需要先填写豆包唤醒词".into());
         }
+        state["replaceUnreadableKeys"] = json!(v["replaceUnreadableKeys"] == true);
         state["removeKeys"] = v["removeKeys"].clone();
         app.api("/api/settings", &state)
     } else {

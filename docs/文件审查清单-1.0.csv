@@ -1,0 +1,207 @@
+﻿仓库相对路径,覆盖程度,核查范围,额外语法解析
+.gitattributes,结构扫描,项目清单、构建配置或排除规则,
+.gitignore,结构扫描,项目清单、构建配置或排除规则,
+Cargo.lock,结构扫描,项目清单、构建配置或排除规则,TOML
+Cargo.toml,路径抽查,工作区、版本、旧客户端和诊断特性,TOML
+LICENSE,资源登记,第三方文本、词表或许可，未逐行审计,
+README.md,文档核对,核对版本提及、用途或归档位置,
+android/AndroidManifest.xml,路径抽查,旧版备份、权限和编辑器提供者,XML
+android/Cargo.toml,结构扫描,项目清单、构建配置或排除规则,TOML
+android/MainActivity.java,路径抽查,旧 WebView 的权限入口、密钥及文件访问,
+android/bridge.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+android/build.py,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Python
+android/res/drawable/icon.xml,结构扫描,旧客户端、工具或共用资源的文件格式和结构,XML
+android/res/mipmap-anydpi-v26/launcher.xml,结构扫描,旧客户端、工具或共用资源的文件格式和结构,XML
+android/res/values/colors.xml,结构扫描,旧客户端、工具或共用资源的文件格式和结构,XML
+android/src/lib.rs,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+android/src/mobile.rs,路径抽查,旧移动通道容量、工作线程入口及测试,
+audio/3D-Speaker-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/Jitsi-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/KWS-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/ORT-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/ORT-Notices-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/Pinyin-Pro-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/RNNoise-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/SOURCES.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/Silero-LICENSE.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/campplus.onnx,资源核对,SHA-256 与 audio/SOURCES.txt 一致,
+audio/kws-decoder.onnx,资源核对,SHA-256 与 audio/SOURCES.txt 一致,
+audio/kws-encoder.onnx,资源核对,SHA-256 与 audio/SOURCES.txt 一致,
+audio/kws-joiner.onnx,资源核对,SHA-256 与 audio/SOURCES.txt 一致,
+audio/kws-tokens.txt,资源登记,第三方文本、词表或许可，未逐行审计,
+audio/ort-wasm.wasm,资源登记,二进制文件，仅核对格式签名,
+audio/ort.wasm.min.js,资源登记,第三方文本、词表或许可，未逐行审计,Node.js
+audio/rnnoise.js,资源登记,第三方文本、词表或许可，未逐行审计,Node.js
+audio/rnnoise.wasm,资源登记,二进制文件，仅核对格式签名,
+audio/silero-vad.onnx,资源核对,SHA-256 与 audio/SOURCES.txt 一致,
+build.ps1,结构扫描,旧客户端、工具或共用资源的文件格式和结构,PowerShell
+build.rs,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+characters/薄荷猫/body.svg,资源核对,示例包格式及引用,XML
+characters/薄荷猫/character.json,资源核对,示例包格式及引用,JSON
+characters/薄荷猫/icon.svg,资源核对,示例包格式及引用,XML
+diagnostics/index.html,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+diagnostics/test.css,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+diagnostics/test.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+docs/Android60-横屏.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/Android60-薄荷猫.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/android-landscape-0.5.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/android-seed-settings-0.5.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/android-voice-settings.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/android-wake-0.5.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/asr-tool-0.4.7.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/chat-0.4.7.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/chat-6.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/compose-1.0.png,资源登记,Android 模拟器首页截图,
+docs/compose-7.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/gtk-voice-1.0.png,资源登记,GTK 横屏测试场景,
+docs/icon.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/memory-6.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/mint-6.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/puppy-0.4.2.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/seed-armed-0.5.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/seed-filters-0.5.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/seeduplex-0.5.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/seeduplex-settings-0.5.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/voice-0.4.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/voice-0.4.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/voice-0.4.2.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/voice-6.0.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/voice.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/waiting-0.4.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/waiting-0.4.2.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/welcome-0.4.7.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/welcome.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/winui-home-1.0.png,资源登记,WinUI 首页截图,
+docs/winui-home-7.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/winui-settings-1.0.png,资源登记,WinUI 设置页截图,
+docs/winui-voice-1.0.png,资源登记,WinUI 待唤醒测试场景,
+docs/winui-voice-7.1.png,资源登记,截图或图标，仅登记文件及格式签名,
+docs/审查与验证-6.0.md,文档核对,核对版本提及、用途或归档位置,
+docs/开发指南.md,文档核对,核对版本提及、用途或归档位置,
+docs/文件审查清单-6.0.csv,文档核对,核对版本提及、用途或归档位置,
+docs/硬件与形象.md,文档核对,核对版本提及、用途或归档位置,
+docs/语音与服务.md,文档核对,核对版本提及、用途或归档位置,
+native/.gitignore,结构扫描,项目清单、构建配置或排除规则,
+native/Cargo.lock,结构扫描,项目清单、构建配置或排除规则,TOML
+native/Cargo.toml,路径抽查,二进制目标、平台依赖和旧界面特性,TOML
+native/README.md,文档核对,核对版本提及、用途或归档位置,
+native/build.rs,路径抽查,链接参数、平台条件和图标资源,
+native/cross.ps1,路径抽查,交叉编译、链接参数、缓存和外部库校验,PowerShell
+native/gtk-libs.py,路径抽查,库清单、哈希验证及解包位置,Python
+native/hotdog-voice.service,路径抽查,安装路径、重启策略和退出超时,
+native/mobile/build.gradle,路径抽查,应用标识、版本码、架构、签名和依赖,
+native/mobile/gradle.properties,结构扫描,项目清单、构建配置或排除规则,
+native/mobile/settings.gradle,结构扫描,项目清单、构建配置或排除规则,
+native/mobile/src/main/AndroidManifest.xml,路径抽查,权限、文件提供者、通知和 Activity 入口,XML
+native/mobile/src/main/java/Bridge.java,重点审查,记忆文件 URI、通知入口和系统密钥库,
+native/mobile/src/main/java/ChatScreen.kt,路径抽查,对话布局及语音状态映射,
+native/mobile/src/main/java/LibraryScreens.kt,重点审查,当前聊天与历史、删除确认、空列表和记忆编辑,
+native/mobile/src/main/java/MainActivity.kt,重点审查,麦克风授权、启停排序、前后台、聊天、记忆和形象导入,
+native/mobile/src/main/java/Portrait.kt,重点审查,图像分层、五官坐标、播放口型与绘制时序,
+native/mobile/src/main/java/SettingsScreen.kt,路径抽查,选项分组、密钥、预设与形象入口,
+native/package.ps1,重点审查,三端构建输出、打包文件枚举、许可证和校验清单,PowerShell
+native/src/android.rs,重点审查,JNI 进程生命周期、应用上下文与密钥库回调,
+native/src/art.rs,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+native/src/audio.rs,重点审查,音频回调、降噪、重采样、播放限额、设备中断,
+native/src/avatar.rs,重点审查,三文件导入、五官锚点、默认形象分层与图像缓存,
+native/src/avatar/portrait.rs,重点审查,底图与头像同源渲染、内置形象图层筛选及缓存,
+native/src/classic.rs,重点审查,分段、插话、代次、请求取消、流式合成及排队,
+native/src/desktop.rs,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+native/src/device.rs,重点审查,请求匹配与确认、拒绝、超时、一次性标识和异步执行,
+native/src/gtk.rs,路径抽查,Linux 图形入口及失败返回,
+native/src/integration.rs,路径抽查,本地模型、模拟音频、告别播放和设备确认断言,
+native/src/lib.rs,路径抽查,平台条件编译、模块导出,
+native/src/linux.css,路径抽查,样式层次、控件间距与窄屏约束,
+native/src/linux_controls.rs,路径抽查,音量、静音与背光范围校验,
+native/src/linux_ui.rs,重点审查,GTK 主线程、状态轮询、命令顺序、页面跳转与形象加载,
+native/src/linux_ui/avatar.rs,路径抽查,GTK 图层缓存和帧时钟,
+native/src/linux_ui/gtk_test.rs,路径抽查,模拟语音状态和窄屏横竖布局的 GTK 测试,
+native/src/linux_ui/pages.rs,重点审查,按标识删除、清空确认、文件冲突与记忆编辑,
+native/src/linux_ui/settings.rs,重点审查,共享字段映射、预设、密钥与形象选择,
+native/src/main.rs,重点审查,命令行参数、数据路径、无桌面服务和退出,
+native/src/runtime.rs,重点审查,共用路由、语音线程启动与释放、切换聊天、删除及设置保存,
+native/src/runtime/session.rs,重点审查,语音工作线程生命周期、状态和释放,
+native/src/service.rs,重点审查,套接字文件、并发连接上限、信号与关闭流程,
+native/src/settings.rs,重点审查,字段类型与预设、密钥回显、移除和无法解密时的确认传递,
+native/src/socket.rs,重点审查,两端用户校验、读写超时、中文长消息响应上限,
+native/src/speaker.rs,路径抽查,本机声纹样本、特征匹配与延迟,
+native/src/vad.rs,路径抽查,模型入口、状态与异常处理位置,
+native/src/voice.rs,重点审查,准备、等待、手动开启、通话、挂断、音频上传、口型输出,
+native/src/wake.rs,路径抽查,唤醒词长度、拼音及模型初始化,
+native/src/win_controls.rs,路径抽查,音量、亮度与显示器句柄释放,
+native/src/windows.rs,重点审查,FFI 请求、字符串内存归属、异常捕获及关闭,
+native/windows/App.xaml,路径抽查,应用样式和主题资源入口,XML
+native/windows/App.xaml.cs,重点审查,运行目录、异步调用与 Rust 返回缓冲释放,
+native/windows/HotDog.csproj,路径抽查,Windows x64、打包资源与预览编译开关,XML
+native/windows/MainWindow.Panels.cs,重点审查,聊天历史、当前与历史删除的区分、记忆弹窗和文件冲突,
+native/windows/MainWindow.Portrait.cs,重点审查,形象解码、锚点位置、可见性和表情插值,
+native/windows/MainWindow.Settings.cs,重点审查,设置分组、预设项、密钥替换、形象更新和返回,
+native/windows/MainWindow.xaml,路径抽查,页面结构、动画绑定和形象图层,XML
+native/windows/MainWindow.xaml.cs,重点审查,切页、轮询、清理、消息发送、二级界面入口及预览路径,
+native/windows/app.manifest,结构扫描,项目清单、构建配置或排除规则,XML
+providers.deepseek.example.json,配置核对,JSON 格式、字段与空凭据,JSON
+providers.example.json,配置核对,JSON 格式、字段与空凭据,JSON
+src/character.rs,重点审查,导入读写与 JSON 编码后体积上限，执行原测试及边界回归,
+src/cli.rs,路径抽查,终端入口、命令分派和输出清理,
+src/credentials.rs,重点审查,凭据加解密、私有文件权限与读取失败,
+src/emotion.rs,路径抽查,情绪拆包与回复长度,
+src/farewell.rs,路径抽查,与两条语音路径的调用关系,
+src/lib.rs,重点审查,请求互斥、撤销、消息提交、会话代次、设置键合并、记忆与硬件入口,
+src/main.rs,路径抽查,旧 Web 本机服务、请求头校验及迁移,
+src/memory.rs,重点审查,文件限制、三方冲突、空文件与重复记忆、预览后再校验,
+src/providers.rs,重点审查,接口校验、流式片段、上下文截断、响应上限及超时处理,
+src/robot.rs,重点审查,动作白名单、串口队列、超时回收、口型合并与锁,
+src/robot/board.rs,重点审查,遥测帧、超时、子进程退出及串口恢复,
+src/seed.rs,路径抽查,旧版 WebSocket 握手、会话槽和退出,
+src/seed/protocol.rs,重点审查,连接、音频帧队列、打断、迟到事件、完成后写入,
+src/seed/resolve.rs,路径抽查,DNS IPv4 回退及检查入口,
+src/seed/tests.rs,路径抽查,本地授权、失败释放、浏览器集成测试入口,
+src/seed_state.rs,重点审查,语音历史、提示词、记忆、会话代次及设备操作提议,
+src/startup.rs,重点审查,登录项、保存失败回滚与目录参数,
+src/state.rs,重点审查,数据目录锁、凭据恢复、历史切换与删除、失败回滚、原子保存,
+src/voice_diag.rs,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+src/web_util.rs,路径抽查,旧 Web 资源回应和桌面启动,
+tests/android_mock.py,结构扫描,测试结构及入口，未单独执行,Python
+tests/asr-deadline.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/browser.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/character.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/check.py,路径抽查,目录锁、模拟 API、记忆和历史聊天断言,Python
+tests/credentials.py,结构扫描,密钥本机回归脚本，已单独执行,Python
+tests/diagnostics.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/kws.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/linux_packages.py,结构扫描,测试结构及入口，未单独执行,Python
+tests/logo.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/package.py,结构扫描,测试结构及入口，未单独执行,Python
+tests/phosh_grants.py,结构扫描,测试结构及入口，未单独执行,Python
+tests/puppy.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/seed.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/turns.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/vm/init.rs,结构扫描,测试结构及入口，未单独执行,
+tests/vm/run.py,结构扫描,测试结构及入口，未单独执行,Python
+tests/voice-fixture.wav,资源登记,二进制文件，仅核对格式签名,
+tests/voice-regression.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+tests/wake.cjs,结构扫描,测试结构及入口，未单独执行,Node.js
+ui/app.js,路径抽查,旧版历史聊天、确认和语音入口,Node.js
+ui/character.js,路径抽查,旧 Web 形象格式校验和自定义锚点,Node.js
+ui/desktop.js,路径抽查,旧版声纹与音频上下文清理,Node.js
+ui/fbank.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/fft.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/icon.ico,资源登记,二进制文件，仅核对格式签名,
+ui/icon.rc,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+ui/icon.svg,结构扫描,旧客户端、工具或共用资源的文件格式和结构,XML
+ui/index.html,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+ui/kws.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/phosh.py,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Python
+ui/pinyin-pro.js,资源登记,第三方文本、词表或许可，未逐行审计,Node.js
+ui/puppy.js,重点审查,对照早期 Web 待机、倾头、表情和语音口型的行为,Node.js
+ui/puppy.svg,路径抽查,图层分组与锚点标识,XML
+ui/seed-input.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/seed-mic.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/seed.js,路径抽查,旧 Web 全双工音频、会话与结束路径,Node.js
+ui/speaker.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/style.css,结构扫描,旧客户端、工具或共用资源的文件格式和结构,
+ui/turn.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/vad-worker.js,结构扫描,旧客户端、工具或共用资源的文件格式和结构,Node.js
+ui/vad.js,路径抽查,旧 Web 人声检测工作线程释放,Node.js
+ui/voice.js,路径抽查,旧 Web 语音计时器、前后台检查和音频释放,Node.js
+使用指南.md,文档核对,核对版本提及、用途或归档位置,

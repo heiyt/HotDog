@@ -1,16 +1,101 @@
-window { background: radial-gradient(ellipse at center, #eeecff, #fbfaff); color: #282640; font-size: 15px; }
-.header { background: white; padding: 10px; border-bottom: 1px solid #edecf5; }
-.brand { font-size: 19px; font-weight: bold; }
-button,entry { background: white; color: #4b4967; border-radius: 18px; border: none; box-shadow: none; padding: 8px 12px; }
-button:hover { background: #e6e2ff; }
-.switch { background: #edebf9; padding: 4px; border-radius: 22px; }
-.switch button { color: #6252cf; }
-.primary { background: #6857df; color: white; padding: 10px 19px; border-radius: 24px; }
-.primary:hover { background: #5044b1; }
-.body { padding: 16px; }
+/* Keep controls comfortable on both 360 px portrait panels and desktops. */
+window {
+    background: #f6f6fc;
+    color: #27283e;
+    font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+}
+.root { background: linear-gradient(to bottom, #fbfbff, #f1f1fe); }
+.header {
+    background: #fff;
+    padding: 9px 11px;
+    border-bottom: 1px solid #e9e9f4;
+}
+.brand { color: #2b2a48; font-size: 18px; font-weight: bold; margin-left: 3px; }
+button, entry {
+    background: #fff;
+    color: #474968;
+    border: 1px solid #e4e4ef;
+    box-shadow: none;
+    text-shadow: none;
+    min-width: 0;
+    min-height: 22px;
+    padding: 7px 10px;
+    border-radius: 12px;
+}
+button:hover { background: #f0eeff; border-color: #dad6fb; color: #5947bf; }
+button:active { background: #e4defe; }
+button:disabled { opacity: 0.58; }
+.header button, .quiet, .record { background: transparent; border-color: transparent; padding: 6px 8px; }
+.quiet { color: #6759c5; }
+entry:focus-within, .editor:focus-within { border-color: #9e93f1; }
+.toolbar { background: transparent; box-shadow: none; border: none; padding: 0; margin: 12px 12px 0; }
+.switch {
+    padding: 3px;
+    background: #ecebf7;
+    border: 1px solid #e8e7f4;
+    border-radius: 20px;
+}
+.switch button {
+    background: transparent;
+    color: #696b87;
+    padding: 5px 14px;
+    border-radius: 16px;
+    border-color: transparent;
+    min-width: 30px;
+}
+.switch button:hover { color: #6550d9; }
+.switch .selected, .switch button:checked {
+    background: #fff;
+    color: #5d4bc8;
+    font-weight: bold;
+    box-shadow: 0 1px 3px rgba(48,42,109,0.12);
+}
+.primary {
+    background: #6755dc;
+    color: white;
+    padding: 8px 15px;
+    border-color: transparent;
+    border-radius: 19px;
+    font-weight: bold;
+}
+.primary:hover { background: #5143bf; color: #fff; border-color: transparent; }
+.call { min-width: 116px; padding: 12px 18px; font-size: 16px; border-radius: 24px; }
+.soft { background: #f0eeff; border-color: #e9e6ff; color: #5c4bb9; }
+.soft:hover { background: #e5e1ff; }
+.danger { color: #b24459; background: #fff1f4; border-color: transparent; }
+.danger:hover { color: #97243f; background: #ffe6ed; border-color: transparent; }
+.body { padding: 14px; }
+.card {
+    background: #fff;
+    padding: 15px;
+    border: 1px solid #e7e7f3;
+    border-radius: 18px;
+    box-shadow: 0 2px 4px rgba(57,49,111,0.035);
+}
+.record { padding: 2px; }
+.card entry, .editor, .editor textview, .editor text { background: #f9f9fe; color: #30314b; }
+.editor { padding: 9px; border-radius: 12px; border: 1px solid #e4e4ef; }
+checkbutton { padding: 4px 0; }
+checkbutton check { margin-right: 6px; }
 .title { font-weight: bold; font-size: 24px; }
-.muted { color: #716f8b; }
-.dock { padding: 8px; border-radius: 30px; margin: 8px 15px 16px; background: white; border: 1px solid #e1dff5; }
-.reply,.me,.notice { background: white; border-radius: 18px; padding: 12px 16px; }
-.me { color: white; background: #6959de; }
-.notice { color: white; background: #34324f; margin: 8px; }
+.heading { font-weight: bold; font-size: 19px; }
+.section { font-weight: bold; font-size: 15px; color: #323353; }
+.caption { font-size: 13px; color: #656982; }
+.muted { color: #6b6c89; }
+.dock {
+    padding: 6px;
+    margin: 4px 12px 14px;
+    border-radius: 28px;
+    background: #fff;
+    border: 1px solid #e1dff5;
+}
+.dock entry { border-color: transparent; }
+.reply,.me,.notice { background: white; border-radius: 17px; padding: 12px 15px; }
+.reply { border: 1px solid #e9e9f5; border-bottom-left-radius: 5px; }
+.me { color: white; background: #6959de; border-bottom-right-radius: 5px; }
+.notice { color: white; background: #34324f; margin: 10px 12px; }
+.compact .header { padding: 3px 9px; }
+.compact .toolbar { margin: 4px 9px 0; }
+.compact .body { padding: 7px 10px; }
+.compact .dock { margin: 2px 8px 5px; }

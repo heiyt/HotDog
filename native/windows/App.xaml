@@ -5,6 +5,9 @@
         <controls:XamlControlsResources/>
       </ResourceDictionary.MergedDictionaries>
       <CornerRadius x:Key="ControlCornerRadius">10</CornerRadius>
+      <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#7665E8"/>
+      <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#6959E5"/>
+      <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#6959E5"/>
       <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#6658DF"/>
     </ResourceDictionary>
   </Application.Resources>

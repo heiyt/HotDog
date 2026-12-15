@@ -1,4 +1,4 @@
-# 热狗 7.1 · 安装与运行
+# 热狗 1.0 · 安装与运行
 
 如果你只想聊天，打开应用，进「设置」保存模型和密钥即可。设备控制、声纹和串口都可选。升级前先正常关闭旧版，备份个人数据目录，把新版解压到单独目录。切换自启路径时，在新程序的设置页重新保存一次。不要在新旧版本中同时打开同一份数据。
 
@@ -11,6 +11,13 @@
 | Android ARM64 | 安装 APK，Android 8.0 或更新版本 | 不提供终端或硬件控制。进入后台时关闭麦克风 |
 
 Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有代码签名，下载后请核对 SHA256SUMS.txt。Android 沿用之前的本地调试签名，适合自行安装测试。遇到签名冲突请先保留旧安装和数据。
+
+## 聊天与形象
+
+- 点「＋」新建聊天。当前有消息时会自动收入历史，重启继续上次聊天。点历史入口可以打开或删除已保存的聊天，也可以清空当前聊天。删除前会请求确认，删除后无法恢复。切换或清空当前聊天会停止当前语音。
+- 在「记忆」中逐条增删或修改。删除聊天不会清除独立记忆，想让角色忘记一件事需要单独删除那条记忆。
+- 设置分为角色、语音、文字模型和经典语音四组。角色页可以更换应用内形象。默认小狗支持头、耳、尾独立运动。三文件形象包使用一张透明底图和独立的眼嘴定位，导入时请保留配置和两张 SVG。形象包只改变应用内的外观。
+- 本次将版本号从 7.1 切换到 1.0。请在 Linux 更新前先退出旧后台，使用用户服务时重新安装包内的服务文件，检查它指向新目录。Android 安装版本号由 71 增至 100。
 
 ## 配置语音
 
@@ -25,8 +32,8 @@ Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有�
 
 ```sh
 mkdir -p ~/.local/opt
-tar -xzf HotDog-7.1.0-linux-arm64.tar.gz -C ~/.local/opt
-cd ~/.local/opt/hotdog7
+tar -xzf HotDog-1.0.0-linux-arm64.tar.gz -C ~/.local/opt
+cd ~/.local/opt/hotdog1
 ./hotdog-core --devices
 ./hotdog-ui
 ```
@@ -38,7 +45,7 @@ cd ~/.local/opt/hotdog7
 已经通过图形界面保存过 API Key 的用户可以直接使用。首次使用可在本机创建仅本人可读的预设文件。数据目录默认为 `~/.local/share/热狗`，设置过 XDG_DATA_HOME 时改用其下的热狗目录。
 
 ```sh
-cd ~/.local/opt/hotdog7
+cd ~/.local/opt/hotdog1
 umask 077
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/热狗"
 mkdir -p "$data_dir"
@@ -95,7 +102,7 @@ Windows 用默认音频输出，亮度需要主显示器支持 DDC/CI。Linux �
 
 ## 从源码构建
 
-在仓库的 native 目录使用稳定版 Rust。旧版 Web 客户端及其测试保留在上一级目录，7.1 的发布入口在本目录。
+在仓库的 native 目录使用稳定版 Rust。旧版 Web 客户端及其测试保留在上一级目录，1.0 的发布入口在本目录。
 
 - Linux 本机需要 pkg-config、GTK 4 和 ALSA 开发包。运行 `cargo build --locked --release --bins`。Windows 交叉编译示例见 cross.ps1 和 gtk-libs.py，需要 Zig、Rust 的 aarch64-unknown-linux-gnu 目标、Python 和 tar。
 - Windows 需要 MSVC、Windows SDK、.NET 8 SDK。用 `cargo build --release --locked --target x86_64-pc-windows-msvc --lib --bin hotdog-core`，再用 `dotnet publish windows/HotDog.csproj -c Release -o windows/bin/publish71`。将 hotdog_runtime.dll、hotdog-core.exe 和仓库 ui/icon.ico 复制到发布目录。保留 .pri 与 .xbf 文件。

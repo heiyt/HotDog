@@ -58,7 +58,14 @@ pub fn request(dir: &Path, route: &str, data: Value) -> Result<Value> {
         s.write_all(body.as_bytes())?;
         s.shutdown(Shutdown::Write)?;
         let mut response = String::new();
-        s.take(4 * 1024 * 1024).read_to_string(&mut response)?;
+        // Up to 400 turns of UTF-8 plus JSON escaping. Grow only as bytes arrive.
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        if s.take(LIMIT + 1).read_to_string(&mut response)? as u64 > LIMIT {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "核心响应超过 16 MiB",
+            ));
+        }
         Ok(response)
     };
     let mut v: Value = serde_json::from_str(&exchange().map_err(|e| e.to_string())?)

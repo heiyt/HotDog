@@ -12,7 +12,7 @@ use hotdog::{App, Result};
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, process::ExitCode, sync::Arc};
 
-const USAGE: &str = "热狗 7.1 · Rust 核心
+const USAGE: &str = "热狗 1.0 · Rust 核心
 hotdog-core                Linux 后台服务，图形界面请运行 hotdog-ui
 Linux 可用 --status 查询后台、--stop 关麦、--shutdown 退出后台
 hotdog-core --voice               本地等待唤醒，告别后继续待机

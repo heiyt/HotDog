@@ -7,7 +7,7 @@
 <p align="center"><strong>一个能和你说话、记住约定，还能带动机器人表情的桌面伙伴。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/heiyt/HotDog/releases/tag/v7.1.0"><img alt="下载 7.1" src="https://img.shields.io/badge/下载-v7.1.0-6857df?style=flat-square"></a>
+  <a href="https://github.com/heiyt/HotDog/releases/tag/v1.0.0"><img alt="下载 1.0" src="https://img.shields.io/badge/下载-v1.0.0-6857df?style=flat-square"></a>
   <img alt="Rust 核心" src="https://img.shields.io/badge/core-Rust-31304b?style=flat-square">
   <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache_2.0-218975?style=flat-square"></a>
 </p>
@@ -17,28 +17,42 @@
 </p>
 
 <p align="center">
-  <img src="docs/winui-home-7.1.png" width="72%" alt="Windows 原生版首页，顶部可切换文字与语音，底部是输入框">
-  <img src="docs/compose-7.1.png" width="24.5%" alt="Android Compose 版竖屏首页">
+  <img src="docs/winui-home-1.0.png" width="72%" alt="Windows 原生版首页，顶部可切换文字与语音，底部是输入框">
+  <img src="docs/compose-1.0.png" width="24.5%" alt="Android Compose 版竖屏首页">
 </p>
-<p align="center"><sub>7.1 实际界面 · Windows WinUI 3 和 Android Jetpack Compose</sub></p>
+<p align="center"><sub>1.0 实际界面 · Windows WinUI 3 和 Android Jetpack Compose</sub></p>
 
 ## 下载
 
-| 平台 | 7.1.0 安装包 | 打开方式 |
+| 平台 | 1.0.0 安装包 | 打开方式 |
 | --- | --- | --- |
-| Windows x64 | [下载 ZIP · 103.5 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-windows-x64.zip) | 完整解压，双击 `HotDog.exe` |
-| Linux ARM64 | [下载 tar.gz · 10.1 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-linux-arm64.tar.gz) | 图形界面用 `hotdog-ui`，无桌面用 `hotdog-core` |
-| Android ARM64 | [下载 APK · 15.9 MiB](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-android-arm64.apk) | Android 8.0 以上，允许安装本地 APK |
+| Windows x64 | [下载 ZIP](https://github.com/heiyt/HotDog/releases/download/v1.0.0/HotDog-1.0.0-windows-x64.zip) | 完整解压，双击 `HotDog.exe` |
+| Linux ARM64 | [下载 tar.gz](https://github.com/heiyt/HotDog/releases/download/v1.0.0/HotDog-1.0.0-linux-arm64.tar.gz) | 图形界面用 `hotdog-ui`，无桌面用 `hotdog-core` |
+| Android ARM64 | [下载 APK](https://github.com/heiyt/HotDog/releases/download/v1.0.0/HotDog-1.0.0-android-arm64.apk) | Android 8.0 以上，允许安装本地 APK |
 
-[完整发布页](https://github.com/heiyt/HotDog/releases/tag/v7.1.0) · [SHA-256 校验值](https://github.com/heiyt/HotDog/releases/download/v7.1.0/SHA256SUMS.txt) · [桌面版可选声纹模型](https://github.com/heiyt/HotDog/releases/download/v7.1.0/HotDog-7.1.0-speaker-optional.zip)
+[完整发布页](https://github.com/heiyt/HotDog/releases/tag/v1.0.0) · [SHA-256 校验值](https://github.com/heiyt/HotDog/releases/download/v1.0.0/SHA256SUMS.txt) · [桌面版可选声纹模型](https://github.com/heiyt/HotDog/releases/download/v1.0.0/HotDog-1.0.0-speaker-optional.zip)
 
 > 升级时先退出旧版并备份个人数据，把新版解压到新目录。Windows 包已含运行库，请保留整个文件夹。Android 沿用本地调试签名，签名不匹配时请先保留旧版和数据。
+
+## 1.0 新变化
+
+<p align="center">
+  <img src="docs/winui-settings-1.0.png" width="56%" alt="Windows 版的角色、语音、文字模型和经典语音四组设置">
+  <img src="docs/gtk-voice-1.0.png" width="42%" alt="小屏幕上的 Linux GTK 横屏通话布局">
+</p>
+
+- 小狗会歪头听、眨眼、摆耳和摇尾巴。说话时，嘴型跟着播放音量变化。导入的形象沿用自己的底图和五官定位。
+- 点「＋」开始一段聊天。打开聊天记录可以找回之前的对话、删除历史或清空当前聊天。删除前会确认，已保存的独立记忆会留下。
+- 三端设置都分成角色、语音、文字模型和经典语音四组。可以单独更换角色，也能保留当前模型和密钥。
+- 1.0 接续此前的 7.1，Android 安装版本号升至 100。Linux 用户升级时请先退出旧后台，使用用户服务时更新程序路径。
+
+[查看本次代码审查、验证范围与限制](docs/审查与验证-1.0.md)
 
 ## 第一次对话
 
 <table>
 <tr>
-<td width="49%"><img src="docs/winui-voice-7.1.png" alt="语音页的热狗形象和开始对话按钮"></td>
+<td width="49%"><img src="docs/winui-voice-1.0.png" alt="语音页的待唤醒形象和开始对话按钮"></td>
 <td>
 
 **想先说句话？**
@@ -68,8 +82,8 @@
 泰山派、树莓派和 Radxa 可先用 `uname -m` 检查系统，选择 **aarch64 + glibc**。语音核心依赖 ALSA，桌面界面另需 GTK 4.6 以上和中文字体。
 
 ```sh
-tar -xzf HotDog-7.1.0-linux-arm64.tar.gz
-cd hotdog7
+tar -xzf HotDog-1.0.0-linux-arm64.tar.gz
+cd hotdog1
 ./hotdog-core --devices
 ./hotdog-ui
 ```
@@ -110,7 +124,7 @@ flowchart TB
 | [characters](characters) · [audio](audio) | 形象包、语音模型与许可 |
 | [tests](tests) · [native/src/integration.rs](native/src/integration.rs) | 模拟服务、兼容性与语音回归测试 |
 
-7.1 的构建入口在 [native](native/README.md#从源码构建)。根目录的 Web 界面与旧 Android 工程保留用于兼容性验证。提交问题时请附平台、版本、复现步骤和脱敏错误信息，勿上传 API Key、个人记忆或声纹。
+1.0 的构建入口在 [native](native/README.md#从源码构建)。根目录的 Web 界面与旧 Android 工程保留用于兼容性验证。提交问题时请附平台、版本、复现步骤和脱敏错误信息，勿上传 API Key、个人记忆或声纹。
 
 ---
 

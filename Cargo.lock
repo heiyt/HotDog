@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "hotdog"
-version = "7.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "getrandom 0.2.17",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "hotdog-android"
-version = "7.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "hotdog",

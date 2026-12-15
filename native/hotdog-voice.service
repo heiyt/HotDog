@@ -1,11 +1,11 @@
 [Unit]
-Description=HotDog 7 native voice assistant
+Description=HotDog native voice assistant
 After=pipewire.service wireplumber.service
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=%h/.local/opt/hotdog7/hotdog-core --voice
+ExecStart=%h/.local/opt/hotdog1/hotdog-core --voice
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=8

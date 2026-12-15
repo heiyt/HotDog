@@ -1,12 +1,20 @@
-use base64::{engine::general_purpose::STANDARD, Engine};
+//! GTK4 desktop client. Core requests run off the UI thread and keep their order.
+mod avatar;
+#[cfg(test)]
+mod gtk_test;
+mod pages;
+mod settings;
+
 use gtk::{
-    gdk, glib, prelude::*, Align, Box as Panel, Button, Entry, Label, Orientation::Horizontal,
-    Orientation::Vertical, Picture, ScrolledWindow,
+    gdk, glib,
+    prelude::*,
+    Align, Box as Panel, Button, Entry, Label,
+    Orientation::{Horizontal, Vertical},
+    ScrolledWindow,
 };
 use serde_json::{json, Value};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     env,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -68,6 +76,65 @@ pub fn run() -> Result<()> {
     }
     gtk::init().map_err(|_| "无法打开图形桌面。无桌面环境请运行 hotdog-core --voice")?;
     ensure(&dir)?;
+    let (tx, rx) = worker(dir);
+    let ui = window(tx);
+    let win = ui.win.clone();
+    let lp = glib::MainLoop::new(None, false);
+    let quit = lp.clone();
+    win.connect_close_request(move |_| {
+        quit.quit();
+        glib::Propagation::Proceed
+    });
+    ui.show(Page::Chat);
+    ui.poll();
+    ui.send("state", Value::Null);
+    ui.send("portrait", Value::Null);
+    let mut tick = 0;
+    let mut viewport = (0, 0);
+    let timer = glib::timeout_add_local(Duration::from_millis(40), move || {
+        for event in rx.try_iter() {
+            match event {
+                Event::Artwork(frames) => {
+                    if let Err(error) = frames.and_then(|f| ui.hero.load(f)) {
+                        ui.notify(&error)
+                    }
+                }
+                Event::Reply(route, reply) => ui.receive(route, reply),
+            }
+        }
+        // The frame clock handles animation. Only poll this quickly for audio
+        // levels during calls; no thread creation or per-frame images here.
+        tick = (tick + 1) % 100;
+        let current = (ui.scroll.width(), ui.scroll.height());
+        if current != viewport {
+            viewport = current;
+            ui.fit();
+        }
+        let period = if ui.mode.get() != Page::Voice {
+            20
+        } else if ui.status.borrow()["active"] == true {
+            1
+        } else {
+            5
+        };
+        if tick % period == 0 {
+            ui.poll()
+        }
+        if ui.notice_ticks.get() > 0 {
+            ui.notice_ticks.set(ui.notice_ticks.get() - 1);
+            if ui.notice_ticks.get() == 0 {
+                ui.notice.set_visible(false)
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+    win.present();
+    lp.run();
+    timer.remove();
+    Ok(())
+}
+
+fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     let css = gtk::CssProvider::new();
     css.load_from_data(include_str!("linux.css"));
     gtk::style_context_add_provider_for_display(
@@ -77,146 +144,167 @@ pub fn run() -> Result<()> {
     );
     let win = gtk::Window::builder()
         .title("热狗")
-        .default_width(660)
-        .default_height(730)
+        .default_width(600)
+        .default_height(720)
         .build();
-    let root = Panel::new(Vertical, 6);
-    let header = Panel::new(Horizontal, 4);
-    header.add_css_class("header");
-    let logo = Picture::new();
-    logo.set_can_shrink(true);
-    logo.set_size_request(34, 34);
-    logo.set_valign(Align::Center);
+
+    let root = panel(Vertical, 0, "root");
+    let header = panel(Horizontal, 4, "header");
+    let hero = avatar::Avatar::new();
+    header.append(&hero.logo);
     let name = label("热狗", "brand");
     name.set_wrap(false);
+    name.set_width_chars(1);
     name.set_hexpand(true);
     name.set_halign(Align::Start);
-    name.set_max_width_chars(9);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    let frame = Panel::new(Horizontal, 0);
-    frame.set_size_request(34, 34);
-    frame.append(&logo);
-    header.append(&frame);
     header.append(&name);
     root.append(&header);
-    let mode = Panel::new(Horizontal, 5);
-    mode.set_halign(Align::Center);
-    mode.add_css_class("switch");
-    root.append(&mode);
+    let toolbar = panel(Vertical, 8, "toolbar");
+    root.append(&toolbar);
     let scroll = ScrolledWindow::builder()
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
-    let body = Panel::new(Vertical, 12);
-    body.add_css_class("body");
+    let body = panel(Vertical, 12, "body");
     scroll.set_child(Some(&body));
-    root.append(&scroll);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&scroll));
     let notice = label("", "notice");
-    root.append(&notice);
+    notice.set_valign(Align::End);
+    notice.set_halign(Align::Center);
     notice.set_visible(false);
-    let dock = Panel::new(Horizontal, 6);
-    dock.add_css_class("dock");
+    overlay.add_overlay(&notice);
+    root.append(&overlay);
+    let dock = panel(Horizontal, 6, "dock");
     let input = Entry::builder()
         .placeholder_text("说点什么吧…")
         .hexpand(true)
+        .width_chars(4)
         .max_length(3000)
         .build();
     dock.append(&input);
+    let send_button = Button::with_label("发送");
+    send_button.add_css_class("primary");
+    dock.append(&send_button);
     root.append(&dock);
     win.set_child(Some(&root));
-    let (tx, rx) = mpsc::channel();
+
     let ui = Rc::new(Ui {
-        dir,
         tx,
         win: win.clone(),
         notice,
         body,
         scroll,
-        logo,
+        hero,
         name,
         input,
         dock,
-        mode: Cell::new("chat"),
+        send_button,
+        toolbar,
+        mode: Cell::new(Page::Chat),
         state: RefCell::new(Value::Null),
         status: RefCell::new(Value::Null),
-        frames: RefCell::new(HashMap::new()),
-        picture: Picture::new(),
         phase: label("", "muted"),
-        key: RefCell::new(String::new()),
+        headline: label("", "title"),
         call: Button::new(),
-        request: RefCell::new(String::new()),
+        mic: Button::with_label("关闭麦克风"),
+        request: RefCell::new(None),
         polling: Cell::new(false),
-        pending: RefCell::new(String::new()),
-        tries: Cell::new(0),
+        standby: Cell::new(false),
+        stops: Cell::new(0),
+        initial_status: Cell::new(true),
+        operation: RefCell::new(None),
+        notice_ticks: Cell::new(0),
     });
-    for (text, action) in [
-        ("＋", "chat-new"),
-        ("历史", "chats"),
-        ("记忆", "memory"),
-        ("设置", "fields"),
+    ui.button(&header, "＋", |u| u.new_chat())
+        .set_tooltip_text(Some("新建聊天"));
+    for (title, page) in [
+        ("历史", Page::History),
+        ("记忆", Page::Memory),
+        ("设置", Page::Settings),
     ] {
-        ui.button(&header, text, move |u| u.show(action));
+        ui.button(&header, title, move |u| {
+            if u.mode.get() != page {
+                u.show(page)
+            }
+        });
     }
-    ui.button(&mode, "  文字  ", |u| u.show("chat"));
-    ui.button(&mode, "  语音  ", |u| u.show("voice"));
-    ui.button(&ui.dock, "发送", |u| u.ask())
-        .add_css_class("primary");
-    let u = ui.clone();
-    ui.input.connect_activate(move |_| u.ask());
-    let u = ui.clone();
+    let weak = Rc::downgrade(&ui);
+    ui.input.connect_activate(move |_| {
+        if let Some(u) = weak.upgrade() {
+            u.ask()
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    ui.send_button.connect_clicked(move |_| {
+        if let Some(u) = weak.upgrade() {
+            u.ask()
+        }
+    });
+    let weak = Rc::downgrade(&ui);
     ui.call.connect_clicked(move |_| {
-        let live = u.status.borrow()["running"] == true && u.status.borrow()["waiting"] != true;
-        u.send(
-            if live { "hangup" } else { "start" },
-            json!({"direct":true}),
-        );
+        if let Some(u) = weak.upgrade() {
+            let active = u.status.borrow()["active"] == true;
+            u.standby.set(false);
+            u.call.set_sensitive(false);
+            u.send(
+                if active { "hangup" } else { "start" },
+                json!({"direct":true}),
+            );
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    ui.mic.connect_clicked(move |_| {
+        if let Some(u) = weak.upgrade() {
+            u.stop_mic();
+        }
     });
     ui.call.add_css_class("primary");
+    ui.call.add_css_class("call");
     ui.call.set_halign(Align::Center);
-    let lp = glib::MainLoop::new(None, false);
-    let quit = lp.clone();
-    win.connect_close_request(move |_| {
-        quit.quit();
-        glib::Propagation::Proceed
-    });
-    ui.send("state", Value::Null);
-    ui.send("icon", Value::Null);
-    let mut tick = 0;
-    glib::timeout_add_local(Duration::from_millis(140), move || {
-        for (route, result) in rx.try_iter() {
-            if route == "status" {
-                ui.polling.set(false)
-            }
+    ui.mic.add_css_class("quiet");
+    ui.mic.set_halign(Align::Center);
+    ui.phase.set_justify(gtk::Justification::Center);
+
+    ui
+}
+type Job = (&'static str, Value);
+enum Event {
+    Reply(&'static str, Result<Value>),
+    Artwork(Result<avatar::Frames>),
+}
+
+// Keep start/stop, profile changes and snapshots FIFO. Long model calls need a
+// separate lane so cancel, device confirmations and status are always reachable.
+fn worker(dir: PathBuf) -> (mpsc::Sender<Job>, mpsc::Receiver<Event>) {
+    let (tx, commands) = mpsc::channel::<Job>();
+    let (events, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for (route, data) in commands {
             if route == "chat" {
-                ui.request.borrow_mut().clear();
-                ui.input.set_editable(true);
-                ui.send("state", Value::Null)
+                let (reply, dir) = (events.clone(), dir.clone());
+                thread::spawn(move || {
+                    let _ = reply.send(Event::Reply(route, request(&dir, route, data)));
+                });
+                continue;
             }
-            match result {
-                Ok(data) => ui.receive(route, data),
-                Err(e) => {
-                    ui.notify(&e);
-                    if route == "chat" {
-                        ui.input.set_text(&ui.key.borrow())
-                    }
-                }
-            }
-        }
-        tick = (tick + 1) % 30;
-        if (ui.mode.get() == "voice" || tick % 6 == 0) && !ui.polling.replace(true) {
-            ui.send("status", Value::Null)
-        }
-        if ui.tries.get() > 0 {
-            ui.tries.set(ui.tries.get() - 1);
-            if ui.tries.get() == 0 {
-                ui.notice.set_visible(false)
+            let event = if route == "portrait" {
+                Event::Artwork(avatar::Frames::fetch(&dir))
+            } else {
+                Event::Reply(route, request(&dir, route, data))
+            };
+            if events.send(event).is_err() {
+                break;
             }
         }
-        glib::ControlFlow::Continue
     });
-    win.present();
-    lp.run();
-    Ok(())
+    (tx, rx)
+}
+fn panel(axis: gtk::Orientation, spacing: i32, style: &str) -> Panel {
+    let p = Panel::new(axis, spacing);
+    p.add_css_class(style);
+    p
 }
 fn label(text: &str, style: &str) -> Label {
     let l = Label::new(Some(text));
@@ -225,49 +313,61 @@ fn label(text: &str, style: &str) -> Label {
     l.add_css_class(style);
     l
 }
+fn empty(panel: &Panel) {
+    while let Some(w) = panel.first_child() {
+        panel.remove(&w)
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Chat,
+    Voice,
+    History,
+    Memory,
+    Settings,
+}
 struct Ui {
-    dir: PathBuf,
-    tx: mpsc::Sender<(&'static str, Result<Value>)>,
+    tx: mpsc::Sender<Job>,
     win: gtk::Window,
     body: Panel,
+    toolbar: Panel,
     scroll: ScrolledWindow,
     name: Label,
     notice: Label,
-    logo: Picture,
+    hero: avatar::Avatar,
     input: Entry,
     dock: Panel,
-    mode: Cell<&'static str>,
+    send_button: Button,
+    mode: Cell<Page>,
     state: RefCell<Value>,
     status: RefCell<Value>,
-    frames: RefCell<HashMap<String, gdk::Texture>>,
-    picture: Picture,
     phase: Label,
-    key: RefCell<String>,
+    headline: Label,
     call: Button,
-    request: RefCell<String>,
+    mic: Button,
+    request: RefCell<Option<(String, String)>>,
     polling: Cell<bool>,
-    pending: RefCell<String>,
-    tries: Cell<u32>,
+    standby: Cell<bool>,
+    stops: Cell<u32>,
+    initial_status: Cell<bool>,
+    operation: RefCell<Option<(String, gtk::MessageDialog)>>,
+    notice_ticks: Cell<u32>,
 }
 impl Ui {
     fn notify(&self, text: &str) {
         self.notice.set_text(text);
         self.notice.set_visible(true);
-        self.tries.set(46)
+        self.notice_ticks.set(125);
     }
     fn send(&self, route: &'static str, data: Value) {
-        let (dir, tx) = (self.dir.clone(), self.tx.clone());
-        thread::spawn(move || {
-            let v = match route {
-                "icon" => request(&dir, "avatar", json!({"mood":"icon"})),
-                "avatar" => request(&dir, route, data.clone()).map(|mut v| {
-                    v["key"] = data["key"].clone();
-                    v
-                }),
-                _ => request(&dir, route, data),
-            };
-            let _ = tx.send((route, v));
-        });
+        if self.tx.send((route, data)).is_err() {
+            self.notify("无法连接核心，请重新打开窗口")
+        }
+    }
+    fn poll(&self) {
+        if !self.polling.replace(true) {
+            self.send("status", Value::Null)
+        }
     }
     fn button(
         self: &Rc<Self>,
@@ -285,9 +385,16 @@ impl Ui {
         parent.append(&b);
         b
     }
+    fn new_chat(&self) {
+        if self.request.borrow().is_some() {
+            self.notify("请先等回复完成或点停止");
+            return;
+        }
+        self.send("chat-new", Value::Null)
+    }
     fn ask(&self) {
-        if !self.request.borrow().is_empty() {
-            self.send("cancel", json!({"id":*self.request.borrow()}));
+        if let Some((id, _)) = self.request.borrow().as_ref() {
+            self.send("cancel", json!({"id":id}));
             return;
         }
         let text = self.input.text().trim().to_string();
@@ -295,12 +402,20 @@ impl Ui {
             return;
         }
         let id = hotdog::token();
-        self.request.replace(id.clone());
-        self.key.replace(text.clone());
+        self.request.replace(Some((id.clone(), text.clone())));
         self.input.set_text("");
         self.input.set_editable(false);
+        self.send_button.set_label("停止");
+        if self.state.borrow()["messages"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+        {
+            self.clear()
+        }
+        self.body.add_css_class("messages");
         self.bubble(&text, true);
-        self.bubble("正在思考… 再点发送可停止", false);
+        self.bubble("正在思考…", false);
+        self.scroll_end();
         self.send("chat", json!({"text":text,"id":id}));
     }
     fn bubble(&self, text: &str, user: bool) {
@@ -309,121 +424,390 @@ impl Ui {
         b.set_max_width_chars(48);
         b.set_halign(if user { Align::End } else { Align::Start });
         self.body.append(&b);
+    }
+    fn scroll_end(&self) {
         let adj = self.scroll.vadjustment();
-        glib::idle_add_local_once(move || adj.set_value(adj.upper()));
+        let weak = self.body.downgrade();
+        glib::idle_add_local_once(move || {
+            if weak.upgrade().is_some_and(|p| p.has_css_class("messages")) {
+                adj.set_value(adj.upper())
+            }
+        });
     }
     fn clear(&self) {
-        while let Some(w) = self.body.first_child() {
-            self.body.remove(&w)
-        }
+        empty(&self.body);
+        self.body.set_orientation(Vertical);
+        self.hero.picture.set_hexpand(false);
+        self.hero.picture.set_width_request(-1);
+        self.body.remove_css_class("messages");
         self.body.set_valign(Align::Start);
         self.scroll.vadjustment().set_value(0.);
     }
+    fn stop_mic(&self) {
+        self.standby.set(false);
+        self.stops.set(self.stops.get() + 1);
+        self.mic.set_sensitive(false);
+        self.call.set_sensitive(false);
+        self.send("stop", Value::Null)
+    }
+    fn fit(&self) {
+        let (w, h) = (self.scroll.width(), self.scroll.height());
+        if h <= 0 {
+            return;
+        }
+        if h < 360 {
+            self.win.add_css_class("compact")
+        } else if h > 410 {
+            self.win.remove_css_class("compact")
+        }
+        match self.mode.get() {
+            Page::Voice => {
+                let wide = w >= 420 && h < 390;
+                self.body
+                    .set_orientation(if wide { Horizontal } else { Vertical });
+                self.hero.picture.set_hexpand(wide);
+                self.hero
+                    .picture
+                    .set_width_request(if wide { w / 3 } else { -1 });
+                let size = if wide { h - 32 } else { h - 220 };
+                self.hero.picture.set_height_request(size.clamp(112, 300));
+            }
+            Page::Chat => self
+                .hero
+                .picture
+                .set_height_request((h - 155).clamp(92, 192)),
+            _ => (),
+        }
+    }
     fn pose(&self) {
         let s = self.status.borrow();
-        let active = self.mode.get() == "voice" && s["running"] == true && s["waiting"] != true;
-        let level = if active {
-            s["level"].as_u64().unwrap_or(0)
+        let closing = self.stops.get() != 0;
+        let active = !closing && s["active"] == true;
+        let starting = !closing && s["starting"] == true;
+        let running = s["running"] == true;
+        let stopping = closing || (running && !active && s["waiting"] != true);
+        let (headline, call) = if active {
+            ("对话中", "结束对话")
+        } else if starting {
+            ("正在连接", "开始对话")
+        } else if stopping {
+            ("正在关闭麦克风", "开始对话")
+        } else if s["armed"] == true {
+            ("等待唤醒", "开始对话")
+        } else if running {
+            ("正在准备语音", "开始对话")
         } else {
-            0
+            ("准备好了", "开始对话")
         };
-        let open = if level > 35 {
-            2
-        } else if level > 2 {
-            1
+        let phase = s["phase"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("点击下方按钮开始对话");
+        let hint = phase
+            .strip_prefix("等待唤醒 · ")
+            .map(|word| format!("试着说「{word}」"));
+        let hint = if stopping || headline == phase {
+            "…"
         } else {
-            0
+            hint.as_deref().unwrap_or(phase)
         };
-        let mood = if active {
-            s["mood"].as_str().unwrap_or("neutral")
-        } else {
-            "neutral"
-        };
-        let key = format!("{mood}{open}");
-        if let Some(t) = self.frames.borrow().get(&key) {
-            self.picture.set_paintable(Some(t))
-        } else {
-            self.send("avatar", json!({"mood":mood,"open":open,"key":key}))
+        if self.headline.text() != headline {
+            self.headline.set_text(headline)
         }
-        self.call.set_label(if active {
-            "结束对话"
-        } else {
-            "开始对话"
-        });
-        self.phase.set_text(
-            s["phase"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("点击开始对话"),
+        if self.call.label().as_deref() != Some(call) {
+            self.call.set_label(call)
+        }
+        if self.phase.text() != hint {
+            self.phase.set_text(hint)
+        }
+        self.call.set_sensitive(!starting && !stopping);
+        self.mic.set_sensitive(running && !stopping);
+        self.mic.set_opacity(if running { 1. } else { 0. });
+        let mood = match phase {
+            _ if !active || phase == "我在听" => "neutral",
+            "正在思考" => "thinking",
+            _ => s["mood"].as_str().unwrap_or("neutral"),
+        };
+        self.hero.target(
+            mood,
+            if active && phase == "正在说话" {
+                s["level"].as_u64().unwrap_or_default()
+            } else {
+                0
+            },
         );
     }
-    fn show(self: &Rc<Self>, mode: &'static str) {
-        if self.mode.get() == "voice" && mode != "voice" {
-            self.send("stop", Value::Null);
-        }
-        if mode == "chat-new" {
-            self.send(mode, Value::Null);
+    fn await_wake(&self) {
+        if !self.standby.get()
+            || self.stops.get() != 0
+            || self.status.borrow().is_null()
+            || self.state.borrow().is_null()
+        {
             return;
         }
-        if self.mode.replace(mode) == mode && mode == "voice" {
+        let s = self.status.borrow();
+        if s["running"] == true {
+            if s["active"] == true || s["waiting"] == true {
+                self.standby.set(false)
+            }
             return;
         }
-        self.clear();
-        self.dock.set_visible(mode == "chat");
+        self.standby.set(false);
         let st = self.state.borrow();
-        match mode {
-            "chat" if st["messages"].as_array().is_some_and(|a| !a.is_empty()) => {
-                for m in st["messages"].as_array().unwrap() {
-                    self.bubble(m["text"].as_str().unwrap_or(""), m["role"] == "user")
-                }
-            }
-            "chat" | "voice" => {
-                let voice = mode == "voice";
-                self.body.set_valign(Align::Center);
-                self.picture
-                    .set_height_request(if voice { 222 } else { 176 });
-                self.body.append(&self.picture);
-                self.pose();
-                if voice {
-                    self.body.append(&self.phase);
-                    self.body.append(&self.call);
-                    let cfg = &st["voice"];
-                    let word = &cfg[if cfg["engine"] == "seeduplex" {
-                        "seedWord"
-                    } else {
-                        "wakeWord"
-                    }];
-                    if self.status.borrow()["running"] != true
-                        && word.as_str().is_some_and(|s| !s.trim().is_empty())
-                    {
-                        self.send("start", Value::Null)
-                    }
-                    self.button(&self.body, "关闭麦克风", |u| {
-                        u.send("stop", Value::Null)
-                    })
-                    .set_halign(Align::Center);
-                } else {
-                    self.body
-                        .append(&label(&format!("嗨，我是{}", self.name.text()), "title"));
-                    self.body.append(&label("今天想聊点什么？", "muted"));
-                    let row = Panel::new(Horizontal, 6);
-                    row.set_halign(Align::Center);
-                    for prompt in ["讲个笑话", "随便聊聊", "讲个故事"] {
-                        self.button(&row, prompt, move |u| {
-                            u.input.set_text(prompt);
-                            u.input.grab_focus();
-                        });
-                    }
-                    self.body.append(&row);
-                }
-            }
-            "memory" => self.send("memory-sync", Value::Null),
-            _ => self.send(mode, Value::Null),
+        let cfg = &st["voice"];
+        let word = &cfg[if cfg["engine"] == "seeduplex" {
+            "seedWord"
+        } else {
+            "wakeWord"
+        }];
+        if word.as_str().is_some_and(|s| !s.trim().is_empty()) {
+            self.send("start", Value::Null)
         }
     }
-    fn receive(self: &Rc<Self>, route: &str, v: Value) {
+    fn show(self: &Rc<Self>, page: Page) {
+        if page != Page::Chat && self.request.borrow().is_some() {
+            self.notify("请先等回复完成或点停止");
+            return;
+        }
+        let old = self.mode.replace(page);
+        if old == Page::Voice && page != Page::Voice {
+            self.hero.target("neutral", 0);
+            self.stop_mic();
+        }
+        self.clear();
+        self.dock.set_visible(page == Page::Chat);
+        empty(&self.toolbar);
+        match page {
+            Page::Chat | Page::Voice => {
+                let tabs = panel(Horizontal, 2, "switch");
+                tabs.set_halign(Align::Center);
+                for (title, p) in [("文字", Page::Chat), ("语音", Page::Voice)] {
+                    let b = self.button(&tabs, title, move |u| {
+                        if u.mode.get() != p {
+                            u.show(p)
+                        }
+                    });
+                    if page == p {
+                        b.add_css_class("selected")
+                    }
+                }
+                self.toolbar.append(&tabs);
+                if page == Page::Chat {
+                    self.chat_page();
+                    return;
+                }
+                self.body.set_valign(Align::Center);
+                self.hero.picture.set_height_request(272);
+                self.body.append(&self.hero.picture);
+                let controls = panel(Vertical, 9, "controls");
+                controls.set_valign(Align::Center);
+                controls.set_hexpand(true);
+                controls.append(&self.headline);
+                controls.append(&self.phase);
+                controls.append(&self.call);
+                controls.append(&self.mic);
+                self.body.append(&controls);
+                self.fit();
+                self.pose();
+                self.standby.set(true);
+                self.poll();
+            }
+            Page::History | Page::Memory | Page::Settings => {
+                let nav = panel(Horizontal, 4, "nav");
+                self.button(&nav, "‹  返回", |u| u.show(Page::Chat))
+                    .add_css_class("quiet");
+                let (title, route) = match page {
+                    Page::History => ("聊天记录", "chats"),
+                    Page::Memory => ("记忆", "memory-sync"),
+                    _ => ("设置", "fields"),
+                };
+                let name = label(title, "heading");
+                name.set_hexpand(true);
+                name.set_halign(Align::Start);
+                nav.append(&name);
+                if page == Page::History {
+                    self.button(&nav, "新建聊天", |u| u.new_chat())
+                        .add_css_class("primary");
+                } else if page == Page::Memory {
+                    self.button(&nav, "同步文件", |u| u.send("memory-sync", Value::Null))
+                        .add_css_class("soft");
+                }
+                self.toolbar.append(&nav);
+                self.send(route, Value::Null);
+            }
+        }
+    }
+    fn chat_page(self: &Rc<Self>) {
+        self.clear();
+        let st = self.state.borrow();
+        let messages = st["messages"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if !messages.is_empty() || self.request.borrow().is_some() {
+            self.body.add_css_class("messages");
+            for m in messages {
+                self.bubble(m["text"].as_str().unwrap_or(""), m["role"] == "user")
+            }
+            if let Some((_, text)) = self.request.borrow().as_ref() {
+                self.bubble(text, true);
+                self.bubble("正在思考…", false);
+            }
+            self.scroll_end();
+            return;
+        }
+        self.body.set_valign(Align::Center);
+        self.hero.picture.set_height_request(192);
+        self.body.append(&self.hero.picture);
+        self.fit();
+        let greeting = label(&format!("嗨，我是{}", self.name.text()), "title");
+        greeting.set_justify(gtk::Justification::Center);
+        self.body.append(&greeting);
+        self.body.append(&label("今天想聊点什么？", "muted"));
+        let row = Panel::new(Horizontal, 6);
+        row.set_halign(Align::Center);
+        for prompt in ["讲个笑话", "随便聊聊", "讲个故事"] {
+            self.button(&row, prompt, move |u| {
+                u.input.set_text(prompt);
+                u.input.grab_focus();
+            })
+            .add_css_class("soft");
+        }
+        self.body.append(&row);
+    }
+    fn operation(self: &Rc<Self>, v: &Value) {
+        let id = v["pending"]["id"].as_str();
+        if self.operation.borrow().as_ref().map(|(id, _)| id.as_str()) == id {
+            return;
+        }
+        if let Some((_, dialog)) = self.operation.take() {
+            dialog.close()
+        }
+        let Some(id) = id else { return };
+        let dlg = gtk::MessageDialog::builder()
+            .transient_for(&self.win)
+            .modal(true)
+            .text("允许这次操作？")
+            .secondary_text(v["pending"]["label"].as_str().unwrap_or(""))
+            .buttons(gtk::ButtonsType::YesNo)
+            .build();
+        let weak = Rc::downgrade(self);
+        let code = id.to_string();
+        dlg.set_default_response(gtk::ResponseType::No);
+        dlg.connect_response(move |d, r| {
+            if let Some(u) = weak.upgrade() {
+                u.send(
+                    "decision",
+                    json!({"id":code,"allow":r==gtk::ResponseType::Yes}),
+                )
+            }
+            d.close();
+        });
+        self.operation.replace(Some((id.to_string(), dlg.clone())));
+        dlg.present();
+    }
+    fn receive(self: &Rc<Self>, route: &str, result: Result<Value>) {
+        if route == "stop" {
+            self.stops.set(self.stops.get().saturating_sub(1))
+        }
+        if route == "status" {
+            self.polling.set(false)
+        }
+        if route == "chat" {
+            if let Some((_, text)) = self.request.take() {
+                if result.is_err() {
+                    self.input.set_text(&text)
+                }
+            }
+            self.input.set_editable(true);
+            self.send_button.set_label("发送");
+            self.send("state", Value::Null)
+        }
+        let v = match result {
+            Ok(v) => v,
+            Err(error) => {
+                if matches!(route, "start" | "stop" | "hangup" | "status") {
+                    self.status.replace(Value::Null);
+                    if self.mode.get() == Page::Voice {
+                        self.pose()
+                    }
+                }
+                if route == "memory-sync" && self.mode.get() == Page::Memory {
+                    self.memory()
+                }
+                self.notify(&error);
+                return;
+            }
+        };
         match route {
-            "ping" => {
+            "status" | "start" | "stop" | "hangup" => {
+                if v["dirty"] == true {
+                    self.send("state", Value::Null)
+                }
+                if let Some(m) = v["notice"].as_str() {
+                    self.notify(m)
+                }
+                self.operation(&v);
+                let auto = self.initial_status.replace(false)
+                    && v["running"] == true
+                    && self.mode.get() == Page::Chat
+                    && route == "status";
+                self.status.replace(v);
+                if auto {
+                    self.show(Page::Voice)
+                }
+                if self.mode.get() == Page::Voice {
+                    self.pose();
+                    self.await_wake();
+                }
+            }
+            "state" | "save" | "chat-new" | "chat-open" | "clear" | "chat-delete" | "remember"
+            | "forget" | "memory-edit" | "memory-apply" => {
+                self.name.set_text(v["name"].as_str().unwrap_or("热狗"));
+                self.state.replace(v);
+                match route {
+                    "save" => {
+                        self.notify("已保存设置");
+                        self.show(Page::Chat)
+                    }
+                    "chat-new" | "chat-open" => self.show(Page::Chat),
+                    "chat-delete" | "clear" => {
+                        self.notify(if route == "clear" {
+                            "已清空当前聊天"
+                        } else {
+                            "已删除历史聊天"
+                        });
+                        if self.mode.get() == Page::History {
+                            self.send("chats", Value::Null)
+                        } else if self.mode.get() == Page::Chat {
+                            self.chat_page()
+                        }
+                    }
+                    _ => match self.mode.get() {
+                        Page::Chat => self.chat_page(),
+                        Page::Memory => self.memory(),
+                        Page::Voice => self.await_wake(),
+                        _ => (),
+                    },
+                }
+            }
+            "memory-sync" | "memory-open" if self.mode.get() == Page::Memory => {
+                if v["conflict"] == true {
+                    self.send("memory-preview", Value::Null)
+                } else if route == "memory-sync" {
+                    self.send("state", Value::Null)
+                } else {
+                    self.notify("保存文件后点「同步文件」更新记忆")
+                }
+            }
+            "memory-preview" if self.mode.get() == Page::Memory => self.preview(v),
+            "fields" if self.mode.get() == Page::Settings => self.settings(v),
+            "chats" if self.mode.get() == Page::History => self.history(&v),
+            "import" | "reset" => {
+                self.send("portrait", Value::Null);
+                self.notify("形象已更新")
+            }
+            "ping" if self.mode.get() == Page::Settings => {
                 if let Some(power) = v["power"].as_object() {
                     self.notify(&format!(
                         "整机电流 {} mA · 功率 {} mW",
@@ -431,234 +815,7 @@ impl Ui {
                     ))
                 }
             }
-            "status" => {
-                if v["dirty"] == true {
-                    self.send("state", Value::Null)
-                }
-                if let Some(m) = v["notice"].as_str() {
-                    self.notify(m)
-                }
-                if let Some(id) = v["pending"]["id"].as_str() {
-                    if *self.pending.borrow() != id {
-                        self.pending.replace(id.into());
-                        let dlg = gtk::MessageDialog::builder()
-                            .transient_for(&self.win)
-                            .modal(true)
-                            .text("允许这次操作？")
-                            .secondary_text(v["pending"]["label"].as_str().unwrap_or(""))
-                            .buttons(gtk::ButtonsType::YesNo)
-                            .build();
-                        let u = self.clone();
-                        let code = id.to_string();
-                        dlg.connect_response(move |d, r| {
-                            d.close();
-                            u.send(
-                                "decision",
-                                json!({"id":code,"allow":r==gtk::ResponseType::Yes}),
-                            )
-                        });
-                        dlg.present();
-                    }
-                }
-                let init = self.status.borrow().is_null();
-                self.status.replace(v);
-                if init && self.status.borrow()["running"] == true && self.mode.get() == "chat" {
-                    self.show("voice")
-                }
-                if self.mode.get() == "voice" {
-                    self.pose()
-                }
-            }
-            "icon" | "avatar" => {
-                let texture = STANDARD
-                    .decode(v["png"].as_str().unwrap_or(""))
-                    .ok()
-                    .and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
-                if let Some(t) = texture {
-                    if route == "icon" {
-                        self.logo.set_paintable(Some(&t))
-                    } else {
-                        self.picture.set_paintable(Some(&t));
-                        self.frames
-                            .borrow_mut()
-                            .insert(v["key"].as_str().unwrap_or("").into(), t);
-                    }
-                }
-            }
-            "state" | "save" | "chat-new" | "chat-open" | "remember" | "forget" | "memory-edit"
-            | "memory-apply" => {
-                self.name.set_text(v["name"].as_str().unwrap_or("热狗"));
-                self.state.replace(v);
-                if route == "save" {
-                    self.notify("已保存设置")
-                }
-                if self.mode.get() == "memory" && route != "save" {
-                    self.memory()
-                } else if route != "state" || self.mode.get() == "chat" {
-                    self.show("chat")
-                }
-            }
-            "memory-sync" => {
-                if v["conflict"] == true {
-                    self.send("memory-preview", Value::Null)
-                } else {
-                    self.send("state", Value::Null)
-                }
-            }
-            "memory-preview" => {
-                self.body
-                    .append(&label(&format!("文件内容已改变\n{}", v["edited"]), "muted"));
-                self.button(&self.body, "用文件替换记忆", move |u| {
-                    u.send("memory-apply", v.clone())
-                });
-            }
-            "memory-open" => self.notify(if v["conflict"] == true {
-                "记忆文件有改动，请重新点击记忆核对"
-            } else {
-                "保存后重新点击记忆同步"
-            }),
-            "fields" if self.mode.get() == "fields" => self.settings(v),
-            "chats" if self.mode.get() == "chats" => {
-                self.body.append(&label("历史聊天", "title"));
-                for c in v.as_array().unwrap() {
-                    let id = c["id"].clone();
-                    self.button(
-                        &self.body,
-                        c["title"].as_str().unwrap_or("聊天"),
-                        move |u| u.send("chat-open", json!({"id":id})),
-                    );
-                }
-            }
-            "import" | "reset" => {
-                self.frames.borrow_mut().clear();
-                self.send("icon", Value::Null);
-                self.notify("形象已更新")
-            }
             _ => (),
         }
-    }
-    fn memory(self: &Rc<Self>) {
-        self.clear();
-        self.body.append(&label("记忆", "title"));
-        self.button(&self.body, "用系统编辑器打开", |u| {
-            u.send("memory-open", Value::Null)
-        });
-        for note in self.state.borrow()["memories"].as_array().unwrap() {
-            let old = note.clone();
-            let row = Panel::new(Horizontal, 5);
-            let input = Entry::new();
-            input.set_hexpand(true);
-            input.set_text(note.as_str().unwrap_or(""));
-            row.append(&input);
-            self.button(&row, "保存", move |u| {
-                u.send(
-                    "memory-edit",
-                    json!({"old":old,"text":input.text().as_str()}),
-                )
-            });
-            let old = note.clone();
-            self.button(&row, "删除", move |u| {
-                u.send("forget", json!({"text":old}))
-            });
-            self.body.append(&row);
-        }
-        let add = Entry::builder().placeholder_text("新的记忆").build();
-        self.body.append(&add);
-        self.button(&self.body, "添加记忆", move |u| {
-            u.send("remember", json!({"text":add.text().as_str()}))
-        });
-    }
-    fn settings(self: &Rc<Self>, fields: Value) {
-        self.clear();
-        self.body.append(&label("设置", "title"));
-        self.send("ping", Value::Null);
-        let path = Entry::builder().placeholder_text("形象包所在目录").build();
-        self.body.append(&path);
-        let row = Panel::new(Horizontal, 5);
-        self.button(&row, "导入形象", move |u| {
-            u.send("import", json!({"path":path.text().as_str()}))
-        });
-        self.button(&row, "恢复小狗", |u| u.send("reset", Value::Null));
-        self.body.append(&row);
-        let presets = Rc::new(RefCell::new(Vec::<(Entry, String, bool)>::new()));
-        for (title, chat) in [
-            ("填入 DeepSeek 对话预设", true),
-            ("填入硅基流动语音预设", false),
-        ] {
-            let list = presets.clone();
-            self.button(&self.body, title, move |_| {
-                for (entry, value, is_chat) in list.borrow().iter() {
-                    if chat == *is_chat {
-                        entry.set_text(value)
-                    }
-                }
-            });
-        }
-        let mut inputs: Vec<(String, Box<dyn Fn() -> String>)> = vec![];
-        let mut remove = vec![];
-        for f in fields.as_array().unwrap() {
-            let k = f["id"].as_str().unwrap();
-            let val = f["value"].as_str().unwrap();
-            let title = f["label"].as_str().unwrap();
-            let kind = f["kind"].as_str().unwrap();
-            if kind != "bool" {
-                let l = label(title, "muted");
-                l.set_halign(Align::Start);
-                self.body.append(&l)
-            }
-            let read: Box<dyn Fn() -> String> = match kind {
-                "bool" => {
-                    let b = gtk::CheckButton::with_label(title);
-                    b.set_active(val == "true");
-                    self.body.append(&b);
-                    Box::new(move || b.is_active().to_string())
-                }
-                "select" => {
-                    let b = gtk::ComboBoxText::new();
-                    for opt in f["options"].as_array().unwrap() {
-                        b.append(opt[0].as_str(), opt[1].as_str().unwrap())
-                    }
-                    b.set_active_id(Some(val));
-                    self.body.append(&b);
-                    Box::new(move || b.active_id().unwrap_or_default().to_string())
-                }
-                _ => {
-                    let e = Entry::new();
-                    e.set_text(val);
-                    e.set_visibility(kind != "secret");
-                    if let Some(value) = f["preset"].as_str() {
-                        presets.borrow_mut().push((
-                            e.clone(),
-                            value.to_string(),
-                            k.starts_with("services.chat."),
-                        ))
-                    }
-                    self.body.append(&e);
-                    if f["saved"] == true {
-                        e.set_placeholder_text(Some("已保存，留空保留"));
-                        let c = gtk::CheckButton::with_label("移除此密钥");
-                        self.body.append(&c);
-                        remove.push((k.split('.').nth(1).unwrap().to_string(), c));
-                    }
-                    Box::new(move || e.text().to_string())
-                }
-            };
-            inputs.push((k.into(), read));
-        }
-        self.button(&self.body, "保存设置", move |u| {
-            let mut data = json!({"removeKeys":{}});
-            for (k, c) in &remove {
-                data["removeKeys"][k] = json!(c.is_active())
-            }
-            for (k, get) in &inputs {
-                data[k] = json!(get())
-            }
-            u.send("save", data)
-        })
-        .add_css_class("primary");
-        self.body.append(&label(
-            "关闭窗口后核心继续运行。切回文字可关闭麦克风。",
-            "muted",
-        ));
     }
 }

@@ -368,7 +368,8 @@ impl Window {
     }
     fn mic(&mut self, ui: &mut Ui) {
         let active = self.voice.is_some();
-        let waiting = active && self.ctl.waiting.load(Ordering::Acquire);
+        let (stage, phase) = self.ctl.progress();
+        let waiting = active && stage != voice::Stage::Active;
         ui.vertical_centered(|ui| {
             let h = ui.available_height();
             let size = (h - 145.).min(ui.available_width()).clamp(100., 384.);
@@ -378,7 +379,7 @@ impl Window {
             self.art
                 .draw(ui, size, if active { &mood } else { "neutral" }, level);
             let label = if active {
-                self.ctl.phase.lock().unwrap().clone()
+                phase
             } else {
                 "麦克风已关闭".into()
             };

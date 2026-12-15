@@ -103,7 +103,11 @@ impl App {
     /// Commit finalized transcripts once per turn. The transport supplies
     /// only the delivered portion of a reply when the user interrupts.
     pub fn seed_turn(&self, user: &str, reply: &str) -> Result<Value> {
+        self.seed_turn_for(None, user, reply)
+    }
+    pub fn seed_turn_for(&self, epoch: Option<u64>, user: &str, reply: &str) -> Result<Value> {
         let active = self.active.lock().unwrap();
+        self.check_chat(epoch)?;
         if active.is_some() {
             return Err("上一条消息仍在处理中".into());
         }

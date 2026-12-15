@@ -1,9 +1,11 @@
+mod portrait;
 use hotdog::Result;
+pub use portrait::portrait;
 use resvg::{tiny_skia, usvg};
 use serde_json::{json, Value};
 use std::path::Path;
 pub const DOG: &str = include_str!("../../ui/puppy.svg");
-pub const INVALID: &str = "形象包格式不正确，请使用 6.0 三文件目录";
+pub const INVALID: &str = "形象包无效，请检查 character.json、body.svg 和 icon.svg";
 pub fn anchor(v: &Value) -> Result<[f32; 3]> {
     let a = v.as_array().filter(|x| x.len() == 3).ok_or(INVALID)?;
     let mut result = [0.; 3];
@@ -73,22 +75,35 @@ pub fn import(dir: &Path) -> Result<Value> {
 }
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-pub fn frame(skin: &Value, mood: &str, open: u64) -> Result<Value> {
-    let (mut body, eyes, mouth) = if skin.is_null() {
-        let base = DOG
-            .lines()
-            .filter(|line| !line.contains("pCue"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if (mood == "neutral" || mood.is_empty()) && open == 0 {
-            return png(&base);
+struct Parts {
+    body: String,
+    eyes: [f32; 3],
+    mouth: [f32; 3],
+}
+// Strip expression nodes by XML identity, independent of SVG formatting.
+// The icon keeps the original neutral face. The body never bakes in eyes or lips.
+fn dog_svg(body: bool) -> Result<String> {
+    let doc = usvg::roxmltree::Document::parse(DOG).map_err(|_| INVALID)?;
+    let mut svg = DOG.to_string();
+    for node in doc
+        .descendants()
+        .filter(|n| n.is_element())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let cue = node
+            .attribute("class")
+            .is_some_and(|c| c.split_whitespace().any(|v| v == "pCue"));
+        if cue || (body && matches!(node.attribute("id"), Some("pEyes" | "pMouth"))) {
+            svg.replace_range(node.range(), "");
         }
-        (
-            base.replace("id=\"pEyes\"", "id=\"pEyes\" display=\"none\"")
-                .replace("id=\"pMouth\"", "id=\"pMouth\" display=\"none\""),
-            [160., 137., 1.],
-            [160., 177., 1.],
-        )
+    }
+    Ok(svg)
+}
+fn parts(skin: &Value) -> Result<Parts> {
+    let (body, eyes, mouth) = if skin.is_null() {
+        (dog_svg(true)?, [160., 137., 1.], [160., 177., 1.])
     } else {
         let b = skin["body"].as_str().ok_or(INVALID)?;
         check(b)?;
@@ -102,11 +117,23 @@ pub fn frame(skin: &Value, mood: &str, open: u64) -> Result<Value> {
         {
             return Err(INVALID.into());
         }
-        if mood == "icon" {
-            return png(icon);
-        }
         (b.to_string(), anchor(&rig["eyes"])?, anchor(&rig["mouth"])?)
     };
+    Ok(Parts { body, eyes, mouth })
+}
+
+pub fn frame(skin: &Value, mood: &str, open: u64) -> Result<Value> {
+    if skin.is_null() && matches!(mood, "neutral" | "icon" | "") && open == 0 {
+        return png(&dog_svg(false)?);
+    }
+    let Parts {
+        mut body,
+        eyes,
+        mouth,
+    } = parts(skin)?;
+    if mood == "icon" && !skin.is_null() {
+        return png(skin["icon"].as_str().ok_or(INVALID)?);
+    }
     body.truncate(body.rfind("</svg>").ok_or(INVALID)?);
     let group = |[x, y, r]: [f32; 3]| {
         format!(
@@ -146,18 +173,90 @@ pub fn frame(skin: &Value, mood: &str, open: u64) -> Result<Value> {
     png(&body)
 }
 fn png(text: &str) -> Result<Value> {
-    let tree = usvg::Tree::from_str(text, &Default::default()).map_err(|_| INVALID)?;
-    let mut pixels = tiny_skia::Pixmap::new(480, 480).unwrap();
+    let mut out = json!({});
+    out["png"] = raster(text, 480)?;
+    Ok(out)
+}
+
+fn raster(text: &str, side: u32) -> Result<Value> {
+    // Some SVG editors export a rectangular page around a square viewBox.
+    // Let the rig's viewBox define the viewport, otherwise the picture gets
+    // letterboxed while the eye and mouth coordinates still span 320 units.
+    let doc = usvg::roxmltree::Document::parse(text).map_err(|_| INVALID)?;
+    let mut source = std::borrow::Cow::Borrowed(text);
+    for attr in doc.root_element().attributes().rev() {
+        if matches!(attr.name(), "width" | "height") {
+            source.to_mut().replace_range(attr.range(), "");
+        }
+    }
+    let tree = usvg::Tree::from_str(&source, &Default::default()).map_err(|_| INVALID)?;
+    let mut pixels = tiny_skia::Pixmap::new(side, side).ok_or(INVALID)?;
+    let scale = side as f32;
     resvg::render(
         &tree,
-        tiny_skia::Transform::from_scale(480. / tree.size().width(), 480. / tree.size().height()),
+        tiny_skia::Transform::from_scale(scale / tree.size().width(), scale / tree.size().height()),
         &mut pixels.as_mut(),
     );
-    Ok(json!({"png":STANDARD.encode(pixels.encode_png().map_err(|_|INVALID)?)}))
+    Ok(Value::String(
+        STANDARD.encode(pixels.encode_png().map_err(|_| INVALID)?),
+    ))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn static_portrait_preserves_anchors() {
+        let dog = portrait(&Value::Null).unwrap();
+        assert_eq!(dog["builtin"], true);
+        let bitmap = |data: &Value| {
+            tiny_skia::Pixmap::decode_png(&STANDARD.decode(data.as_str().unwrap()).unwrap())
+                .unwrap()
+        };
+        let full = bitmap(&dog["png"]);
+        assert_eq!(bitmap(&dog["icon"]).width(), 160);
+        let mut image = tiny_skia::Pixmap::new(full.width(), full.height()).unwrap();
+        for name in ["tail", "base", "head", "leftEar", "rightEar"] {
+            let layer = bitmap(&dog["layers"][name]);
+            assert!(
+                layer.pixels().iter().any(|p| p.alpha() > 128),
+                "empty {name}"
+            );
+            image.draw_pixmap(
+                0,
+                0,
+                layer.as_ref(),
+                &Default::default(),
+                Default::default(),
+                None,
+            );
+        }
+        let mismatches = full
+            .pixels()
+            .iter()
+            .zip(image.pixels())
+            .filter(|(a, b)| a.alpha().abs_diff(b.alpha()) > 5)
+            .count();
+        assert!(mismatches < 32, "{mismatches} missing pixels");
+        assert_eq!(dog["eyes"], json!([160., 137., 1.]));
+        assert_eq!(dog["mouth"], json!([160., 177., 1.]));
+        assert!(dog["png"] != frame(&Value::Null, "neutral", 0).unwrap()["png"]);
+        let mut cat = import(Path::new("../characters/薄荷猫")).unwrap();
+        let p = portrait(&cat).unwrap();
+        assert_eq!(p["builtin"], false);
+        assert!(p.get("layers").is_none());
+        assert_eq!(p["eyes"][1], 146.);
+        assert_eq!(p["mouth"][1], 181.);
+        let source =
+            cat["body"]
+                .as_str()
+                .unwrap()
+                .replacen("<svg ", "<svg width='640' height='360' ", 1);
+        cat["body"] = json!(source);
+        let wide = portrait(&cat).unwrap();
+        assert!(wide["png"] == p["png"]);
+        cat["rig"]["mouth"] = json!([160, 321, 1]);
+        assert!(portrait(&cat).is_err());
+    }
     #[test]
     fn render_skins_and_phonemes() {
         let skin = import(Path::new("../characters/薄荷猫")).unwrap();
