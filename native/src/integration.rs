@@ -178,3 +178,202 @@ fn controls_require_the_right_model_intent_and_human_approval() {
     assert!(broker.pending().is_none());
     assert!(crate::device::reply(&dir.0, "--approve", &req.id).is_err());
 }
+
+#[test]
+fn classic_slow_asr_keeps_both_phrases_once() {
+    let dir = Profile::new();
+    let app = Arc::new(App::new(&dir.0).unwrap());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let url = |k: &str| format!("http://{}/{k}", server.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({"name":"热狗","persona":"测试","services":{
+            "asr":{"url":url("asr"),"model":"mock"},
+            "tts":{"url":url("tts"),"model":"mock","voice":"test"},
+            "chat":{"url":url("chat"),"model":"mock"}
+        }}),
+    )
+    .unwrap();
+
+    // Inverting the second phrase preserves its energy while making both
+    // uploads identifiable, independently of VAD padding and multipart headers.
+    let (mut pcm, rate) =
+        audio::decode(include_bytes!("../../tests/voice-fixture.wav").to_vec()).unwrap();
+    assert_eq!(rate, 16000);
+    let second: Vec<_> = pcm.iter().map(|s| s.saturating_neg()).collect();
+    let markers = [&pcm, &second].map(|clip| {
+        clip.windows(32)
+            .find(|w| w[0].unsigned_abs() > 10000)
+            .unwrap()
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect::<Vec<_>>()
+    });
+    pcm.extend([0; 320 * 25]);
+    pcm.extend(second);
+
+    let worker = thread::spawn(move || {
+        for (step, path) in ["/asr", "/asr", "/chat", "/tts"].into_iter().enumerate() {
+            let mut req = server
+                .recv_timeout(Duration::from_secs(4))
+                .unwrap()
+                .expect("missing provider request");
+            assert_eq!(req.url(), path);
+            let mut body = vec![];
+            req.as_reader().read_to_end(&mut body).unwrap();
+            let reply = match step {
+                0 | 1 => {
+                    let hits = markers
+                        .each_ref()
+                        .map(|m| body.windows(m.len()).filter(|w| *w == m.as_slice()).count());
+                    assert_eq!(hits, if step == 0 { [1, 0] } else { [0, 1] });
+                    if step == 0 {
+                        // The simulated mic sends 20 ms frames every 2 ms.
+                        // Keep ASR #1 pending across the second ~90 frames.
+                        assert!(
+                            server
+                                .recv_timeout(Duration::from_secs(1))
+                                .unwrap()
+                                .is_none(),
+                            "started another request before the first ASR finished"
+                        );
+                    }
+                    let text = ["我得去开会了", "下次再聊"][step];
+                    json!({"text":text}).to_string().into_bytes()
+                }
+                2 => {
+                    let input: Value = serde_json::from_slice(&body).unwrap();
+                    let messages = input["messages"].as_array().unwrap();
+                    assert_eq!(messages.len(), 2);
+                    assert_eq!(messages[1]["role"], "user");
+                    assert_eq!(messages[1]["content"], "我得去开会了，下次再聊");
+                    json!({"choices":[{"message":{"content":"[happy:60][end]下次见！"}}]})
+                        .to_string()
+                        .into_bytes()
+                }
+                _ => {
+                    assert!(String::from_utf8_lossy(&body).contains("下次见"));
+                    audio::wav(&[450; 3200])
+                }
+            };
+            req.respond(Response::from_data(reply)).unwrap();
+        }
+        server
+    });
+    let ctl = Control::default();
+    let (mut s, count) = simulated(&app, &ctl, pcm);
+    let result = classic::talk(&mut s, false);
+    let server = worker.join().unwrap();
+    result.unwrap();
+    assert!(server.try_recv().unwrap().is_none());
+    assert_eq!(count.load(Ordering::Relaxed), 4800);
+    let state = app.api("/api/state", &Value::Null).unwrap();
+    assert_eq!(state["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(state["messages"][0]["text"], "我得去开会了，下次再聊");
+    assert_eq!(state["messages"][1]["text"], "下次见！");
+}
+
+#[test]
+fn classic_preview_tts_failure_preserves_streamed_reply() {
+    use std::io::Write;
+
+    let dir = Profile::new();
+    let app = Arc::new(App::new(&dir.0).unwrap());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let url = |k: &str| format!("http://{}/{k}", server.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({"name":"热狗","persona":"测试","services":{
+            "asr":{"url":url("asr"),"model":"mock"},
+            "tts":{"url":url("tts"),"model":"mock","voice":"test"},
+            "chat":{"url":url("chat"),"model":"mock"}
+        }}),
+    )
+    .unwrap();
+    let ctl = Arc::new(Control::default());
+    let control = ctl.clone();
+    let voice = app.clone();
+    let (pcm, _) = audio::decode(include_bytes!("../../tests/voice-fixture.wav").to_vec()).unwrap();
+    let (done, finished) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let (mut s, count) = simulated(&voice, &control, pcm);
+        let result = classic::talk(&mut s, false);
+        let _ = done.send((result, count.load(Ordering::Relaxed)));
+    });
+
+    let receive = |path: &str| {
+        let mut req = server
+            .recv_timeout(Duration::from_secs(4))
+            .unwrap()
+            .expect("missing provider request");
+        assert_eq!(req.url(), path);
+        let mut body = vec![];
+        req.as_reader().read_to_end(&mut body).unwrap();
+        (req, body)
+    };
+    let (asr, _) = receive("/asr");
+    asr.respond(Response::from_string(
+        json!({"text":"讲个故事"}).to_string(),
+    ))
+    .unwrap();
+    let (chat, body) = receive("/chat");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["stream"],
+        true
+    );
+    let event = |text: &str| {
+        format!(
+            "data: {}\n\n",
+            json!({"choices":[{"delta":{"content":text}}]})
+        )
+    };
+    let first = event("[happy:60]小狗出门了。");
+    let rest = event("它遇见了小猫。") + "data: [DONE]\n\n";
+    let mut stream = chat.into_writer();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{first}",
+        first.len() + rest.len()
+    )
+    .unwrap();
+    stream.flush().unwrap();
+
+    // The first TTS request proves the preview reached the audio worker.
+    // Keep the stream open through the failure and reject any retries.
+    let (tts, body) = receive("/tts");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["input"],
+        "小狗出门了。"
+    );
+    tts.respond(Response::empty(503)).unwrap();
+    let no_request = |wait| {
+        if let Some(req) = server.recv_timeout(wait).unwrap() {
+            panic!("unexpected provider request {}", req.url());
+        }
+    };
+    no_request(Duration::from_millis(180));
+    stream.write_all(rest.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    drop(stream);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !ctl.dirty.load(Ordering::Acquire) || !ctl.progress().1.contains("503") {
+        assert!(
+            Instant::now() < deadline,
+            "missing complete reply or TTS error"
+        );
+        no_request(Duration::from_millis(10));
+    }
+    assert!(matches!(finished.try_recv(), Err(TryRecvError::Empty)));
+    ctl.stop();
+    let (result, played) = finished.recv_timeout(Duration::from_secs(2)).unwrap();
+    worker.join().unwrap();
+    result.unwrap();
+    assert_eq!(played, 0);
+    no_request(Duration::from_millis(100));
+    let state = app.api("/api/state", &Value::Null).unwrap();
+    assert_eq!(state["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(state["messages"][0]["text"], "讲个故事");
+    assert_eq!(state["messages"][1]["text"], "小狗出门了。它遇见了小猫。");
+}

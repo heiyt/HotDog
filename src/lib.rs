@@ -162,7 +162,17 @@ impl App {
         v["hardware"] = self.robot.state();
         v
     }
-    fn ask(&self, v: &Value) -> Result<Value> {
+    pub fn is_direct_farewell(&self, text: &str) -> bool {
+        farewell::direct(text, &self.store.lock().unwrap().data.name)
+    }
+
+    /// The caller sets the flag before cancelling the pending ID. A voice
+    /// worker scheduled after that cancellation must never register a turn.
+    pub fn voice_chat(&self, request: &Value, cancelled: &AtomicBool) -> Result<Value> {
+        self.ask(request, Some(cancelled))
+    }
+    fn ask(&self, v: &Value, cancelled: Option<&AtomicBool>) -> Result<Value> {
+        let stopped = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
         let text = field(v, "text")?;
         if text.chars().count() > 3000 {
             return Err("消息不能超过 3000 字".into());
@@ -178,6 +188,9 @@ impl App {
         let request = Arc::<str>::from(id);
         let mut snapshot = {
             let mut active = self.active.lock().unwrap();
+            if stopped() {
+                return Err("已停止回复".into());
+            }
             self.check_chat(v["chatEpoch"].as_u64())?;
             if active
                 .as_ref()
@@ -228,7 +241,7 @@ impl App {
                 let mut active = self.active.lock().unwrap();
                 let p = active
                     .as_mut()
-                    .filter(|p| Arc::ptr_eq(&p.id, &request))
+                    .filter(|p| Arc::ptr_eq(&p.id, &request) && !stopped())
                     .ok_or("已停止回复")?;
                 let Some(end) = preview_end(raw, &mut scanned) else {
                     return Ok(());
@@ -254,6 +267,9 @@ impl App {
             return Err("已停止回复".into());
         }
         *act = None;
+        if stopped() {
+            return Err("已停止回复".into());
+        }
         let (mut reply, tone) = response?;
         if let Some(device) = device {
             let intent = (!snapshot.services.chat.url.is_empty()).then_some(reply.as_str());
@@ -315,7 +331,7 @@ impl App {
     }
     pub fn api(&self, path: &str, v: &Value) -> Result<Value> {
         match path {
-            "/api/chat" => return self.ask(v),
+            "/api/chat" => return self.ask(v, None),
             "/api/progress" => {
                 let id = field(v, "id")?;
                 let a = self.active.lock().unwrap();
@@ -500,14 +516,34 @@ impl App {
             64_000
         }
     }
-    pub fn dispatch(&self, path: &str, body: &[u8]) -> Result<(&'static str, Vec<u8>)> {
-        if body.len() > Self::limit(path) {
+    /// HTTP budget for mono 16 kHz PCM, excluding the WAV header.
+    pub fn asr_timeout(&self, sample_count: usize) -> std::time::Duration {
+        let store = self.store.lock().unwrap();
+        providers::asr_timeout(&store.data.services.asr, sample_count)
+    }
+
+    /// A silent clip yields an empty string. The native pipeline may have
+    /// already transcribed other clips in the same turn.
+    pub fn transcribe(&self, wav: &[u8]) -> Result<String> {
+        if wav.len() > Self::limit("/api/asr") {
             return Err("数据过大".into());
         }
+        // Release the store before any DNS lookup or provider I/O.
+        let endpoint = self.store.lock().unwrap().data.services.asr.clone();
+        providers::transcribe(&endpoint, wav)
+    }
+
+    pub fn dispatch(&self, path: &str, body: &[u8]) -> Result<(&'static str, Vec<u8>)> {
         let value = if path == "/api/asr" {
-            let p = self.store.lock().unwrap().data.services.asr.clone();
-            json!({"text":providers::transcribe(&p,body)?})
+            let text = self.transcribe(body)?;
+            if text.is_empty() {
+                return Err("没有识别到语音，请再说一次".into());
+            }
+            json!({"text":text})
         } else {
+            if body.len() > Self::limit(path) {
+                return Err("数据过大".into());
+            }
             let v: Value = serde_json::from_slice(body).map_err(|_| "请求格式错误")?;
             if path == "/api/tts" {
                 let (p, enabled) = {
@@ -585,6 +621,112 @@ fn stream_preview_handles_split_periods_and_multibyte_text() {
             expected
         );
     }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn cancelled_voice_job_cannot_register_or_commit_a_turn() {
+    use std::{fs, thread, time::Duration};
+    use tiny_http::{Response, Server};
+
+    let dir = std::env::temp_dir().join(token());
+    let app = App::new(&dir).unwrap();
+    let cancelled = AtomicBool::new(true);
+    let note = json!({"id":"voice","text":"记住：不要写入","voice":true,"speak":true});
+    assert_eq!(app.voice_chat(&note, &cancelled).unwrap_err(), "已停止回复");
+    assert!(app.active.lock().unwrap().is_none());
+    assert!(app.store.lock().unwrap().data.memories.is_empty());
+
+    let provider = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/chat", provider.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({"name":"热狗","persona":"测试","services":{"chat":{"url":url,"model":"mock"}}}),
+    )
+    .unwrap();
+    let late_cancel = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            app.voice_chat(
+                &json!({"id":"new","text":"测试","voice":true,"stream":true,"speak":true}),
+                &late_cancel,
+            )
+        });
+        let req = provider
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        // The cancellation flag can arrive before cancel_pending takes the lock.
+        late_cancel.store(true, Ordering::Release);
+        req.respond(Response::from_string(
+            r#"{"choices":[{"message":{"content":"这条回复应当被丢弃"}}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(worker.join().unwrap().unwrap_err(), "已停止回复");
+    });
+    assert!(app.active.lock().unwrap().is_none());
+    assert!(app.store.lock().unwrap().data.messages.is_empty());
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn native_and_web_asr_share_limits_and_keep_the_store_available() {
+    use std::{fs, thread, time::Duration};
+    use tiny_http::{Response, Server};
+
+    let dir = std::env::temp_dir().join(token());
+    let app = App::new(&dir).unwrap();
+    let oversized = vec![0; App::limit("/api/asr") + 1];
+    assert_eq!(app.transcribe(&oversized).unwrap_err(), "数据过大");
+    assert_eq!(
+        app.dispatch("/api/asr", &oversized).unwrap_err(),
+        "数据过大"
+    );
+    let provider = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/asr", provider.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({"name":"热狗","persona":"测试","services":{"asr":{"url":url,"model":"mock"}}}),
+    )
+    .unwrap();
+    assert_eq!(app.asr_timeout(192_000), Duration::from_secs(13));
+    assert_eq!(app.asr_timeout(192_001), Duration::from_secs(24));
+    let wav = include_bytes!("../tests/voice-fixture.wav");
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            assert_eq!(app.transcribe(wav).unwrap(), "你好");
+            let (mime, bytes) = app.dispatch("/api/asr", wav).unwrap();
+            assert_eq!(mime, "application/json; charset=utf-8");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap(),
+                json!({"text":"你好"})
+            );
+            assert_eq!(app.transcribe(wav).unwrap(), "");
+            assert_eq!(
+                app.dispatch("/api/asr", wav).unwrap_err(),
+                "没有识别到语音，请再说一次"
+            );
+        });
+        for answer in ["你好", "你好", "", ""] {
+            let mut req = provider
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            let mut body = vec![];
+            req.as_reader().read_to_end(&mut body).unwrap();
+            assert!(body.windows(wav.len()).any(|part| part == wav));
+            assert!(app.store.try_lock().is_ok());
+            req.respond(Response::from_string(
+                json!({"text":format!(" {answer} ")}).to_string(),
+            ))
+            .unwrap();
+        }
+        worker.join().unwrap();
+    });
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(all(test, not(target_os = "android")))]

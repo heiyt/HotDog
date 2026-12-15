@@ -19,7 +19,7 @@ public sealed partial class MainWindow
         var inputs=new Dictionary<string,Func<string>>();
         var controls=new Dictionary<string,TextBox>();
         var remove=new Dictionary<string,bool>();
-        OpenPanel("设置","热狗 8.0  ·  个性与服务","\uE713");
+        OpenPanel("设置","热狗 8.0.1  ·  个性与服务","\uE713");
         var pages=new StackPanel[4];
         var tabs=new Button[4];
         var titles=new[]{"角色","语音","文字模型","经典语音"};

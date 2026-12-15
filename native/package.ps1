@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$PublishDir)
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$PSScriptRoot\target" }
-$version='HotDog-8.0.0'
+$version='HotDog-8.0.1'
 $dist=Join-Path (Resolve-Path ..) "dist\$version"
 New-Item -ItemType Directory -Force -Path $dist|Out-Null
 $win=(Resolve-Path -LiteralPath $PublishDir).Path

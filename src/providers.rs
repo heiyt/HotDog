@@ -248,15 +248,24 @@ pub fn asr_limits(p: &Endpoint) -> [u64; 2] {
     }
 }
 
+pub fn asr_timeout(p: &Endpoint, sample_count: usize) -> Duration {
+    let long = sample_count > 12 * 16_000;
+    Duration::from_secs(asr_limits(p)[usize::from(long)])
+}
+
 pub fn transcribe(p: &Endpoint, wav: &[u8]) -> Result<String> {
-    let long = wav.len() > 44 + 192000 * 2;
-    transcribe_with_timeout(p, wav, asr_limits(p)[long as usize])
+    // Clients send a standard 44-byte WAV header followed by mono PCM16.
+    let samples = wav.len().saturating_sub(44).div_ceil(2);
+    transcribe_with_timeout(p, wav, asr_timeout(p, samples).as_secs())
 }
 
 #[cfg(feature = "asr-diagnostics")]
 pub fn test_asr(p: &Endpoint) -> Result<Value> {
     let start = Instant::now();
     let text = transcribe_with_timeout(p, include_bytes!("../tests/voice-fixture.wav"), 35)?;
+    if text.is_empty() {
+        return Err("没有识别到语音，请再说一次".into());
+    }
     Ok(
         json!({"text":text.chars().take(80).collect::<String>(),"elapsedMs":start.elapsed().as_millis(),"shortLimit":asr_limits(p)[0]}),
     )
@@ -302,15 +311,11 @@ fn transcribe_with_timeout(p: &Endpoint, wav: &[u8], seconds: u64) -> Result<Str
             .unwrap_or_default();
         format!("{e}（{:.1} 秒）{detail}", start.elapsed().as_secs_f32())
     })?;
-    if !response["text"].is_string() {
-        return Err("识别接口未返回 text 字段，请检查模型和接口协议".into());
-    }
     response["text"]
         .as_str()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
         .map(String::from)
-        .ok_or("没有识别到语音，请再说一次".into())
+        .ok_or("识别接口未返回 text 字段，请检查模型和接口协议".into())
 }
 
 pub fn speak(p: &Endpoint, text: &str, tone: &Tone, enabled: bool) -> Result<Vec<u8>> {
@@ -333,6 +338,21 @@ pub fn speak(p: &Endpoint, text: &str, tone: &Tone, enabled: bool) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn siliconflow_timeout_changes_only_after_twelve_seconds() {
+        let endpoint = Endpoint {
+            url: "https://api.siliconflow.cn/v1/audio/transcriptions".into(),
+            ..Default::default()
+        };
+        let [short, long] = if cfg!(target_os = "android") {
+            [13, 24]
+        } else {
+            [20, 30]
+        };
+        assert_eq!(asr_timeout(&endpoint, 192_000), Duration::from_secs(short));
+        assert_eq!(asr_timeout(&endpoint, 192_001), Duration::from_secs(long));
+    }
+
     #[test]
     fn reject_missing_asr_key_before_upload() {
         let endpoint = Endpoint {

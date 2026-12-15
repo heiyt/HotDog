@@ -1,4 +1,4 @@
-# 热狗 8.0 · 安装与运行
+# 热狗 8.0.1 · 安装与运行
 
 如果你只想聊天，打开应用，进「设置」保存模型和密钥即可。设备控制、声纹和串口都可选。升级前先正常关闭旧版，备份个人数据目录，把新版解压到单独目录。切换自启路径时，在新程序的设置页重新保存一次。不要在新旧版本中同时打开同一份数据。
 
@@ -18,7 +18,13 @@ Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有�
 - 在「记忆」中逐条增删或修改。删除聊天不会清除独立记忆，想让角色忘记一件事需要单独删除那条记忆。
 - 设置分为角色、语音、文字模型和经典语音四组。角色页可以更换应用内形象。默认小狗支持头、耳、尾独立运动。三文件形象包使用一张透明底图和独立的眼嘴定位，导入时请保留配置和两张 SVG。形象包只改变应用内的外观。
 - 在「设置」中点密钥旁的移除按钮后可以撤销，确认并保存才会删除。取消设置会保留旧密钥。
-- 8.0 的 Android 安装版本码为 800。Linux 升级前请先退出旧后台，使用用户服务时重新安装包内的服务文件，检查它指向新目录 `hotdog8`。
+- 8.0.1 的 Android 安装版本码为 801。Linux 升级前请先退出旧后台，使用用户服务时重新安装包内的服务文件，检查它指向新目录 `hotdog8`。
+
+## 经典语音的停顿与识别
+
+「停顿时长」决定一句话结束前留给你补充的时间。8.0.1 会在静音约 420 毫秒（短句）或 600 毫秒（普通句）后开始分段识别。若设置更短，则按设置值分段。识别时仍可继续说话，每段仅上传一次，结果按顺序合并。多次停顿可能产生多次识别请求。调小停顿可以更快结束一轮，过短则容易中途断句。
+
+在桌面终端调试时，可仅为当前进程设置环境变量 `HOTDOG_ASR_TIMING=1`，用 `hotdog-core --talk` 启动已配置经典模式的客户端。计时行给出录音长度、静音、排队和请求耗时（毫秒）及是否成功，不包含密钥、原始音频或转写内容。使用真实接口时按服务商规则计费。
 
 ## 配置语音
 
@@ -33,7 +39,7 @@ Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有�
 
 ```sh
 mkdir -p ~/.local/opt
-tar -xzf HotDog-8.0.0-linux-arm64.tar.gz -C ~/.local/opt
+tar -xzf HotDog-8.0.1-linux-arm64.tar.gz -C ~/.local/opt
 cd ~/.local/opt/hotdog8
 ./hotdog-core --devices
 ./hotdog-ui
@@ -103,11 +109,11 @@ Windows 用默认音频输出，亮度需要主显示器支持 DDC/CI。Linux �
 
 ## 从源码构建
 
-在仓库的 native 目录使用稳定版 Rust。旧版 Web 客户端及其测试保留在上一级目录，8.0 的发布入口在本目录。
+在仓库的 native 目录使用稳定版 Rust。旧版 Web 客户端及其测试保留在上一级目录，8.0.1 的发布入口在本目录。
 
 - Linux 本机需要 pkg-config、GTK 4 和 ALSA 开发包。运行 `cargo build --locked --release --bins`。Windows 交叉编译示例见 cross.ps1 和 gtk-libs.py，需要 Zig、Rust 的 aarch64-unknown-linux-gnu 目标、Python 和 tar。
-- Windows 需要 MSVC、Windows SDK、.NET 8 SDK。用 `cargo build --release --locked --target x86_64-pc-windows-msvc --lib --bin hotdog-core`，再用 `dotnet publish windows/HotDog.csproj -c Release -o windows/bin/publish71`。将 hotdog_runtime.dll、hotdog-core.exe 和仓库 ui/icon.ico 复制到发布目录。保留 .pri 与 .xbf 文件。
+- Windows 需要 MSVC、Windows SDK、.NET 8 SDK。用 `cargo build --release --locked --target x86_64-pc-windows-msvc --lib --bin hotdog-core`，再用 `dotnet publish windows/HotDog.csproj -c Release -o windows/bin/publish801`。将 hotdog_runtime.dll、hotdog-core.exe 和仓库 ui/icon.ico 复制到发布目录。保留 .pri 与 .xbf 文件。
 - Android 使用 NDK r28c、JDK 17、SDK 36、Gradle 8.13。指定 NDK 的 aarch64-linux-android26-clang 作为链接器和 CC。构建 `cargo build --release --locked --target aarch64-linux-android --lib`，将 libhotdog_runtime.so 复制到 mobile/src/main/jniLibs/arm64-v8a，再进入 mobile 运行 `gradle assembleRelease`。不要分发个人签名私钥。
-- 在 native 目录运行 `cargo test --release --locked --features legacy`，覆盖共享核心、音频、状态机和保留的旧版组件。打包用 PowerShell 7.3 以上执行 `./package.ps1 -PublishDir windows/bin/publish71`，只传新建的干净发布目录。
+- 在 native 目录运行 `cargo test --release --locked --features legacy`，覆盖共享核心、音频、状态机和保留的旧版组件。打包用 PowerShell 7.3 以上执行 `./package.ps1 -PublishDir windows/bin/publish801`，只传新建的干净发布目录。
 
 项目代码采用 Apache-2.0。第三方库及模型按各自许可分发。

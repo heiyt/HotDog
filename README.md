@@ -7,7 +7,7 @@
 <p align="center"><strong>一个能和你说话、记住约定，还能带动机器人表情的桌面伙伴。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/heiyt/HotDog/releases/tag/v8.0.0"><img alt="下载 8.0" src="https://img.shields.io/badge/下载-v8.0.0-6857df?style=flat-square"></a>
+  <a href="https://github.com/heiyt/HotDog/releases/tag/v8.0.1"><img alt="下载 8.0.1" src="https://img.shields.io/badge/下载-v8.0.1-6857df?style=flat-square"></a>
   <img alt="Rust 核心" src="https://img.shields.io/badge/core-Rust-31304b?style=flat-square">
   <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache_2.0-218975?style=flat-square"></a>
 </p>
@@ -24,17 +24,23 @@
 
 ## 下载
 
-| 平台 | 8.0.0 安装包 | 打开方式 |
+| 平台 | 8.0.1 安装包 | 打开方式 |
 | --- | --- | --- |
-| Windows x64 | [下载 ZIP](https://github.com/heiyt/HotDog/releases/download/v8.0.0/HotDog-8.0.0-windows-x64.zip) | 完整解压，双击 `HotDog.exe` |
-| Linux ARM64 | [下载 tar.gz](https://github.com/heiyt/HotDog/releases/download/v8.0.0/HotDog-8.0.0-linux-arm64.tar.gz) | 图形界面用 `hotdog-ui`，无桌面用 `hotdog-core` |
-| Android ARM64 | [下载 APK](https://github.com/heiyt/HotDog/releases/download/v8.0.0/HotDog-8.0.0-android-arm64.apk) | Android 8.0 以上，允许安装本地 APK |
+| Windows x64 | [下载 ZIP](https://github.com/heiyt/HotDog/releases/download/v8.0.1/HotDog-8.0.1-windows-x64.zip) | 完整解压，双击 `HotDog.exe` |
+| Linux ARM64 | [下载 tar.gz](https://github.com/heiyt/HotDog/releases/download/v8.0.1/HotDog-8.0.1-linux-arm64.tar.gz) | 图形界面用 `hotdog-ui`，无桌面用 `hotdog-core` |
+| Android ARM64 | [下载 APK](https://github.com/heiyt/HotDog/releases/download/v8.0.1/HotDog-8.0.1-android-arm64.apk) | Android 8.0 以上，允许安装本地 APK |
 
-[完整发布页](https://github.com/heiyt/HotDog/releases/tag/v8.0.0) · [SHA-256 校验值](https://github.com/heiyt/HotDog/releases/download/v8.0.0/SHA256SUMS.txt) · [桌面版可选声纹模型](https://github.com/heiyt/HotDog/releases/download/v8.0.0/HotDog-8.0.0-speaker-optional.zip)
+[完整发布页](https://github.com/heiyt/HotDog/releases/tag/v8.0.1) · [SHA-256 校验值](https://github.com/heiyt/HotDog/releases/download/v8.0.1/SHA256SUMS.txt) · [桌面版可选声纹模型](https://github.com/heiyt/HotDog/releases/download/v8.0.1/HotDog-8.0.1-speaker-optional.zip)
 
 > 升级时先退出旧版并备份个人数据，把新版解压到新目录。Windows 包已含运行库，请保留整个文件夹。Android 沿用本地调试签名，签名不匹配时请先保留旧版和数据。
 
-## 8.0 新变化
+## 8.0.1 语音更新
+
+- **经典语音可以边识别边等你补充。** 例如停顿设为 1 秒时，短句通常在约 420 毫秒静音后开始上传，普通句约 600 毫秒。模型仍会等到设置的停顿时间结束、所有片段都已识别才开始回答。
+- **续说只上传新增录音。** 识别期间继续说话，热狗会把分段结果按顺序合成一个问题。分段可能增加按请求计费的调用次数，云端处理时间取决于服务商。
+- **首句朗读失败仍可查看文字。** 另外修复了打断时旧回复写回，以及豆包先收到音频、后收到完整文字时的部分表情漏报。
+
+## 8.0 系列界面
 
 <p align="center">
   <img src="docs/winui-history-8.0.png" width="56%" alt="Windows 版历史聊天中的打开、重命名和删除按钮">
@@ -46,7 +52,7 @@
 - **停止后可以继续输入**　三端都会区分当前请求和已停止的请求，防止迟到的回复打断新对话。
 - **移除密钥前可以反悔**　点密钥旁的移除按钮后可以撤销，确认保存后才生效。
 
-[查看三端界面检查和测试范围](docs/界面与验证-8.0.md)
+[查看 8.0 界面检查和测试范围](docs/界面与验证-8.0.md)
 
 ## 第一次对话
 
@@ -82,7 +88,7 @@
 泰山派、树莓派和 Radxa 可先用 `uname -m` 检查系统，选择 **aarch64 + glibc**。语音核心依赖 ALSA，桌面界面另需 GTK 4.6 以上和中文字体。
 
 ```sh
-tar -xzf HotDog-8.0.0-linux-arm64.tar.gz
+tar -xzf HotDog-8.0.1-linux-arm64.tar.gz
 cd hotdog8
 ./hotdog-core --devices
 ./hotdog-ui
@@ -124,7 +130,7 @@ flowchart TB
 | [characters](characters) · [audio](audio) | 形象包、语音模型与许可 |
 | [tests](tests) · [native/src/integration.rs](native/src/integration.rs) | 模拟服务、兼容性与语音回归测试 |
 
-8.0 的构建入口在 [native](native/README.md#从源码构建)。根目录的 Web 界面与旧 Android 工程保留用于兼容性验证。提交问题时请附平台、版本、复现步骤和脱敏错误信息，勿上传 API Key、个人记忆或声纹。
+8.0.1 的构建入口在 [native](native/README.md#从源码构建)。根目录的 Web 界面与旧 Android 工程保留用于兼容性验证。提交问题时请附平台、版本、复现步骤和脱敏错误信息，勿上传 API Key、个人记忆或声纹。
 
 ---
 

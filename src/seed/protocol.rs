@@ -285,7 +285,8 @@ struct Turn {
     user: String,
     reply: String,
     recording: bool,
-    heard: bool,
+    // None until the first audio packet. Text may finish after playback starts.
+    audio_mood: Option<&'static str>,
     response: String,
     retired: VecDeque<String>,
 }
@@ -299,9 +300,21 @@ impl Turn {
         }
         self.recording = false;
         self.greeting = false;
-        self.heard = false;
+        self.audio_mood = None;
         self.user.clear();
         self.reply.clear();
+    }
+    fn update_mood(&mut self, local: &mut impl Peer) -> Result<()> {
+        let mood = if self.greeting {
+            "happy"
+        } else {
+            App::seed_mood(&self.user, &self.reply)
+        };
+        if self.audio_mood != Some(mood) {
+            local.emit(json!({"type":"mood","value":mood}))?;
+            self.audio_mood = Some(mood);
+        }
+        Ok(())
     }
     fn save(&mut self, app: &App, local: &mut impl Peer, interrupted: bool) -> Result<bool> {
         // The synthesis transcript can be well ahead of the speaker. Don't
@@ -328,7 +341,8 @@ impl Turn {
             // A provider can start a new transcript with a partial result.
             // Retire the old response *before* replacing its user text, just
             // as on an explicit "started" event. Repeated starts are harmless.
-            let pending_reply = self.heard || !self.reply.is_empty() || !self.response.is_empty();
+            let pending_reply =
+                self.audio_mood.is_some() || !self.reply.is_empty() || !self.response.is_empty();
             if !self.recording && matches!(stage, "started" | "delta") {
                 local.emit(json!({"type":"record"}))?;
                 if self.greeting || pending_reply || !self.user.is_empty() {
@@ -399,10 +413,8 @@ impl Turn {
                 if bytes.len() % 2 != 0 {
                     return Err("豆包音频分片不完整".into());
                 }
-                if !self.heard {
-                    local.emit(json!({"type":"mood","value":if self.greeting {"happy"} else {App::seed_mood(&self.user,&self.reply)}}),
-                    )?;
-                    self.heard = true;
+                if self.audio_mood.is_none() {
+                    self.update_mood(local)?;
                 }
                 local.audio(bytes)?;
             }
@@ -426,6 +438,9 @@ impl Turn {
         if self.reply.len() > 64000 {
             return Err("语音回复过长".into());
         }
+        if kind == "response.output_text.done" && self.audio_mood.is_some() {
+            self.update_mood(local)?;
+        }
         Ok(())
     }
 }
@@ -444,12 +459,66 @@ mod tests {
             self.0.push(event);
             Ok(())
         }
-        fn audio(&mut self, _: Vec<u8>) -> Result<()> {
-            panic!("unexpected audio")
+        fn audio(&mut self, pcm: Vec<u8>) -> Result<()> {
+            assert_eq!(pcm, [0, 0]);
+            self.0.push(json!({"type":"audio"}));
+            Ok(())
         }
         fn drain(&mut self) -> Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn final_text_updates_only_the_current_audible_mood() {
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let app = App::new(&dir).unwrap();
+        let mut turn = Turn::default();
+        let mut output = Capture::default();
+        let audio = |id: &str| json!({"type":"response.output_audio.delta","response_id":id,"delta":"AAA="});
+        let text = |id: &str, value: &str| json!({"type":"response.output_text.done","response_id":id,"text":value});
+        for event in [
+            text("silent", "恭喜"),
+            json!({"type":"response.canceled","response_id":"silent"}),
+            audio("a"),
+            json!({"type":"response.output_text.delta","response_id":"a","delta":"晚安"}),
+            audio("a"),
+            text("a", ""),
+            text("a", "晚安"),
+            json!({"type":"conversation.item.input_audio_transcription.started"}),
+            json!({"type":"conversation.item.input_audio_transcription.failed"}),
+            audio("b"),
+            text("a", "哈哈"),
+            text("b", "恭喜"),
+            json!({"type":"response.canceled","response_id":"b"}),
+        ] {
+            turn.event(&event, &app, &mut output).unwrap();
+        }
+        turn.greeting = true;
+        turn.event(&audio("greet"), &app, &mut output).unwrap();
+        turn.event(&text("greet", "晚安"), &app, &mut output)
+            .unwrap();
+        drop(app);
+        std::fs::remove_file(dir.join(".hotdog.lock")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert_eq!(
+            output.0,
+            [
+                json!({"type":"idle"}),
+                json!({"type":"mood","value":"neutral"}),
+                json!({"type":"audio"}),
+                json!({"type":"audio"}),
+                json!({"type":"mood","value":"sleepy"}),
+                json!({"type":"record"}),
+                json!({"type":"idle"}),
+                json!({"type":"mood","value":"neutral"}),
+                json!({"type":"audio"}),
+                json!({"type":"mood","value":"happy"}),
+                json!({"type":"idle"}),
+                json!({"type":"mood","value":"happy"}),
+                json!({"type":"audio"}),
+            ]
+        );
     }
 
     // The same sequence can reach the loopback and in-process transports.
