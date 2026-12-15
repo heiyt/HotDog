@@ -2,7 +2,7 @@
 #[cfg(target_os = "linux")]
 use crate::state::write_atomic;
 use crate::{
-    state::{Data, Store},
+    state::{Data, ServiceFlags, Store},
     Result,
 };
 use std::{env, io, path::Path};
@@ -19,7 +19,7 @@ fn replace(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
     };
     write_atomic(path, |out| out.write_all(bytes))
 }
-pub fn save(store: &mut Store, next: Data, explicit: [bool; 4]) -> Result<()> {
+pub fn save(store: &mut Store, next: Data, explicit: ServiceFlags) -> Result<()> {
     let enabled = next.voice.start_voice;
     let dir = store.path.parent().ok_or("数据目录无效")?.to_owned();
     if enabled && next.services.seeduplex.key.is_empty() {

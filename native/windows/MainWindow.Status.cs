@@ -18,31 +18,23 @@ public sealed partial class MainWindow
         bool configured=Uri.TryCreate(S(chat?["url"]),UriKind.Absolute,out var url) && model!="";
         bool needsKey=url?.Host=="api.deepseek.com" && !Yes(state["keyed"]?["chat"]);
         string phase=!configured?"待配置":needsKey?"缺密钥":"待输入";
-        Badge(model==""?"文字":model,request!=null?"思考中":phase,request!=null?Activity.Busy:Activity.Idle);
+        var activity=request!=null?Activity.Busy:phase=="待输入"?Activity.Waiting:Activity.Idle;
+        Badge(model==""?"文字":model,request!=null?"思考中":phase,activity);
     }
 
-    private void VoiceStatus(bool talking,bool arming)
+    private void VoiceStatus(bool arming)
     {
-        string engine=S(state["voice"]?["engine"])=="seeduplex"?"豆包":"经典语音";
-        var phase=S(status["phase"]);
-        if(Yes(status["armed"]))Badge(engine,"待唤醒",Activity.Waiting);
-        else if(phase.EndsWith(" · 即将返回待唤醒",StringComparison.Ordinal))Badge(engine,"异常",Activity.Error);
-        else if(Yes(status["starting"])||arming)Badge(engine,"准备中",Activity.Busy);
-        else if(!talking) {
-            if(!Yes(status["running"]) && phase!="")Badge(engine,"启动失败",Activity.Error);
-            else Badge(engine,"待开始",Activity.Idle);
-        }else{
-            var (label,activity)=phase switch {
-                "我在听"=>("聆听中",Activity.Waiting),
-                "正在说话"=>("正在说话",Activity.Speaking),
-                "正在思考"=>("思考中",Activity.Busy),
-                "正在识别"=>("识别中",Activity.Busy),
-                "正在连接豆包"=>("连接中",Activity.Busy),
-                "正在准备语音"=>("准备中",Activity.Busy),
-                _ when phase.Contains("失败")||phase.Contains("超时")||phase.Contains("中断")=>("异常",Activity.Error),
-                _=>("对话中",Activity.Waiting)};
-            Badge(engine,label,activity);
-        }
+        var cfg=state["voice"];
+        string engine=S(cfg?["engine"])=="seeduplex"?"豆包":
+            S(cfg?["asrProvider"])=="doubao"?"豆包识别":"经典语音";
+        var label=S(status["summary"]);
+        if(label=="")label=arming?"准备中":"待开始";
+        Badge(engine,label,label switch {
+            "聆听中" or "待唤醒"=>Activity.Waiting,
+            "正在说话"=>Activity.Speaking,
+            "思考中" or "识别中" or "连接中" or "准备中"=>Activity.Busy,
+            "异常" or "启动失败" or "未连接"=>Activity.Error,
+            _=>Activity.Idle});
     }
 
     private void Badge(string engine,string phase,Activity activity)

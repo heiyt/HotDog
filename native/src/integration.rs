@@ -41,6 +41,91 @@ fn simulated<'a>(
     )
 }
 #[test]
+fn streaming_asr_to_chat_and_tts_never_uses_file_endpoint() {
+    use crate::classic::doubao::tests::{response, server};
+    let dir = Profile::new();
+    let app = Arc::new(App::new(&dir.0).unwrap());
+    let http = Server::http("127.0.0.1:0").unwrap();
+    let url = |k: &str| format!("http://{}/{k}", http.server_addr());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let settings = json!({"engine":"classic","asrProvider":"doubao","pauseMs":500,
+                          "waitSeconds":5,"sensitivity":3,"interrupt":true});
+    app.api(
+        "/api/settings",
+        &json!({"name":"热狗","persona":"测试","voice":settings,"services":{
+            "doubaoAsr":{"key":"test-only"},
+            "asr":{"url":url("forbidden"),"model":"mock"},
+            "tts":{"url":url("tts"),"model":"mock","voice":"test"},
+            "chat":{"url":url("chat"),"model":"mock"}
+        }}),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        let mut ws = server(listener);
+        let mut frames = 0;
+        loop {
+            let bytes = ws.read().unwrap().into_data();
+            let seq = i32::from_be_bytes(bytes[4..8].try_into().unwrap());
+            frames += 1;
+            if seq < 0 {
+                assert!(frames > 1);
+                assert!(http.try_recv().unwrap().is_none());
+                ws.send(Message::binary(response(
+                    seq,
+                    json!({"result":{"text":"我得去开会了，下次再聊"}}),
+                )))
+                .unwrap();
+                break;
+            }
+            ws.send(Message::binary(response(
+                seq,
+                json!({"result":{"text":"临时文字"}}),
+            )))
+            .unwrap();
+        }
+        let mut req = http.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+        assert_eq!(req.url(), "/chat");
+        let mut json = String::new();
+        req.as_reader().read_to_string(&mut json).unwrap();
+        assert!(json.contains("我得去开会了，下次再聊"));
+        assert!(!json.contains("临时文字"));
+        // A trailing tag may span multiple tokens, including a final lone bracket.
+        let mut body = String::new();
+        for piece in ["[end]下次见！", "[play", "ful:50", "]"] {
+            body.push_str(&format!(
+                "data: {}\n\n",
+                json!({"choices":[{"delta":{"content":piece}}]})
+            ));
+        }
+        body.push_str("data: [DONE]\n\n");
+        req.respond(Response::from_data(body.into_bytes()).with_header(
+            tiny_http::Header::from_bytes("Content-Type", "text/event-stream").unwrap(),
+        ))
+        .unwrap();
+        let mut tts = http.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+        assert_eq!(tts.url(), "/tts");
+        let speech: Value = serde_json::from_reader(tts.as_reader()).unwrap();
+        assert_eq!(speech["input"], "下次见！");
+        tts.respond(Response::from_data(audio::wav(&[450; 3200])))
+            .unwrap();
+    });
+    let ctl = Control::default();
+    let (pcm, _) = audio::decode(include_bytes!("../../tests/voice-fixture.wav").to_vec()).unwrap();
+    let (mut s, count) = simulated(&app, &ctl, pcm);
+    s.settings = settings;
+    classic::talk_test(&mut s, addr).unwrap();
+    worker.join().unwrap();
+    assert_eq!(count.load(Ordering::Relaxed), 4800);
+    let state = app.api("/api/state", &Value::Null).unwrap();
+    assert_eq!(state["messages"].as_array().unwrap().len(), 2);
+    let reply = &state["messages"][1];
+    assert_eq!(reply["text"], "下次见！");
+    assert_eq!(reply["mood"], "playful");
+    assert_eq!(reply["intensity"], 50);
+}
+
+#[test]
 fn duplex_greets_streams_and_drains_farewell() {
     let dir = Profile::new();
     let app = Arc::new(App::new(&dir.0).unwrap());
@@ -119,6 +204,10 @@ fn classic_voice_through_local_providers() {
                     .into_bytes(),
                 _ => {
                     assert!(String::from_utf8_lossy(&data).contains("下次见"));
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&data).unwrap()["input"],
+                        "下次见！"
+                    );
                     audio::wav(&[450; 3200])
                 }
             };

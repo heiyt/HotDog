@@ -200,7 +200,9 @@ fn complete(p: &Endpoint, messages: Vec<Value>, preview: Preview<'_>) -> Result<
 
 fn read_stream(input: impl Read, mut preview: Preview<'_>) -> Result<(String, Tone)> {
     let mut answer = String::new();
-    let mut remaining = 6000usize;
+    // Leave room for complete control tags at the text limit. unpack still
+    // limits the visible answer to 6000 characters after removing metadata.
+    let mut remaining = 6000usize + 128;
     for line in BufReader::new(input.take(2_000_001)).lines() {
         let line = line.map_err(|_| "读取流式回复失败")?;
         let Some(data) = line.strip_prefix("data:").map(str::trim) else {
@@ -322,7 +324,12 @@ pub fn speak(p: &Endpoint, text: &str, tone: &Tone, enabled: bool) -> Result<Vec
     if p.url.is_empty() {
         return Err("未配置语音合成".into());
     }
-    let payload = json!({"model":p.model,"voice":p.voice,"input":tone.input(&p.model,text,enabled),"response_format":"mp3"});
+    let (text, embedded) = crate::emotion::split_tags(text);
+    if text.is_empty() {
+        return Err("没有可以朗读的文字".into());
+    }
+    let tone = embedded.as_ref().unwrap_or(tone);
+    let payload = json!({"model":p.model,"voice":p.voice,"input":tone.input(&p.model,&text,enabled),"response_format":"mp3"});
     let bytes = post(
         p,
         "application/json",

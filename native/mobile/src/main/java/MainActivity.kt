@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private var wake by mutableIntStateOf(0)
     private var handledWake = 0
     private var foreground by mutableStateOf(false)
+    private var enrolling by mutableStateOf(false)
     @Volatile private var epoch = 0L
 
     private suspend fun call(route: String, body: JSONObject = JSONObject()) =
@@ -111,6 +112,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         foreground = false
+        if (enrolling) {
+            val app = applicationContext
+            shutdownScope.launch { runCatching { app.exchange("speaker-cancel") } }
+        }
         leaveVoice()
         super.onStop()
     }
@@ -253,6 +258,15 @@ class MainActivity : ComponentActivity() {
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        fun enroll(ready: (String) -> Unit) = operation {
+            if (foreground && screen == "fields") {
+                enrolling = true
+                try {
+                    val result = call("speaker-enroll") as JSONObject
+                    if (foreground && screen == "fields") ready(result.getString("profile"))
+                } finally { enrolling = false }
+            }
+        }
         fun memory(route: String, args: JSONObject, done: () -> Unit) = operation {
             val result = call(route, args) as JSONObject
             when (route) {
@@ -323,11 +337,12 @@ class MainActivity : ComponentActivity() {
             contentAlignment = Alignment.TopCenter) {
             when (screen) {
                 "fields" -> SettingsScreen(rows, portrait, busy, data.optBoolean("keyError"), ::back,
-                    { importer.launch(arrayOf("*/*")) }, { operation { call("reset"); revision++ } }, ::save)
+                    { importer.launch(arrayOf("*/*")) }, { operation { call("reset"); revision++ } }, ::save,
+                    enrolling, ::enroll)
                 "chats" -> HistoryScreen(messages, data.optString("chatTitle"),
                     (data.opt("chatEpoch") as? Number)?.toLong(), rows, busy, ::back, ::chatCommand)
                 "memory" -> MemoryScreen(notes, busy, conflict, preview, ::back, { preview = null }, ::memory)
-                else -> ChatScreen(data.optString("name", "热狗"), portrait, messages, turn.pending,
+                else -> ChatScreen(data.optString("name", "热狗"), data.optJSONObject("header"), portrait, messages, turn.pending,
                     voice, status, turn.draft, busy || turn.stopping || data.length() == 0, ::show,
                     { chatCommand("chat-new", JSONObject()) }, ::switch,
                     { if (status.active || status.starting) control("hangup") else listen(true) },

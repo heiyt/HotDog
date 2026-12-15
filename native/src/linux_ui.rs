@@ -163,13 +163,26 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     let header = panel(Horizontal, 4, "header");
     let hero = avatar::Avatar::new();
     header.append(&hero.logo);
+    let identity = panel(Horizontal, 8, "identity");
+    identity.set_valign(Align::Center);
+    identity.set_hexpand(true);
+    header.append(&identity);
     let name = label("热狗", "brand");
     name.set_wrap(false);
     name.set_width_chars(1);
-    name.set_hexpand(true);
+    name.set_max_width_chars(12);
     name.set_halign(Align::Start);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    header.append(&name);
+    identity.append(&name);
+    let badge = label("", "badge");
+    badge.set_wrap(false);
+    badge.set_width_chars(1);
+    badge.set_max_width_chars(21);
+    // Preserve the live phase at the end even with a long custom model ID.
+    badge.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    badge.set_halign(Align::Start);
+    badge.set_valign(Align::Center);
+    identity.append(&badge);
     root.append(&header);
     let toolbar = panel(Vertical, 8, "toolbar");
     root.append(&toolbar);
@@ -209,6 +222,8 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
         body,
         scroll,
         hero,
+        identity,
+        badge,
         name,
         input,
         dock,
@@ -223,6 +238,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
         mic: Button::with_label("关闭麦克风"),
         request: RefCell::new(None),
         pending_page: Cell::new(None),
+        enrollment: RefCell::new(None),
         closing: Cell::new(false),
         unsaved: RefCell::new(None),
         ending: Cell::new(false),
@@ -233,13 +249,11 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
         operation: RefCell::new(None),
         notice_ticks: Cell::new(0),
     });
+    ui.button(&header, "历史", |u| u.navigate(Some(Page::History)))
+        .set_tooltip_text(Some("历史聊天"));
     ui.button(&header, "＋", |u| u.navigate(None))
         .set_tooltip_text(Some("新建聊天"));
-    for (title, page) in [
-        ("历史", Page::History),
-        ("记忆", Page::Memory),
-        ("设置", Page::Settings),
-    ] {
+    for (title, page) in [("记忆", Page::Memory), ("设置", Page::Settings)] {
         ui.button(&header, title, move |u| {
             if u.mode.get() != page {
                 u.navigate(Some(page))
@@ -287,6 +301,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     ui
 }
 type Job = (&'static str, Value);
+type EnrollmentCallback = Box<dyn FnOnce(Option<String>)>;
 enum Event {
     Reply(&'static str, Result<Value>),
     Turn(&'static str, String, Result<Value>),
@@ -361,6 +376,8 @@ struct Ui {
     toolbar: Panel,
     scroll: ScrolledWindow,
     name: Label,
+    identity: Panel,
+    badge: Label,
     notice: Label,
     hero: avatar::Avatar,
     input: Entry,
@@ -375,6 +392,7 @@ struct Ui {
     mic: Button,
     request: RefCell<Option<(String, String)>>,
     pending_page: Cell<Option<&'static str>>,
+    enrollment: RefCell<Option<EnrollmentCallback>>,
     closing: Cell<bool>,
     unsaved: RefCell<Option<Box<dyn Fn() -> bool>>>,
     ending: Cell<bool>,
@@ -415,6 +433,7 @@ impl Ui {
         if matches!(
             route,
             "save"
+                | "speaker-enroll"
                 | "chat-open"
                 | "chat-new"
                 | "chat-delete"
@@ -429,11 +448,16 @@ impl Ui {
                 return;
             }
             self.pending_page.set(Some(route));
-            if route == "save" || self.mode.get() == Page::History {
+            if matches!(route, "save" | "speaker-enroll") || self.mode.get() == Page::History {
                 self.body.set_sensitive(false)
             }
         }
         if self.tx.send((route, data)).is_err() {
+            if route == "speaker-enroll" {
+                if let Some(done) = self.enrollment.take() {
+                    done(None);
+                }
+            }
             if route == "stop" {
                 self.stops.set(self.stops.get().saturating_sub(1))
             }
@@ -493,6 +517,7 @@ impl Ui {
         }
         let id = hotdog::token();
         self.request.replace(Some((id.clone(), text.clone())));
+        self.update_badge();
         self.input.set_text("");
         self.input.set_editable(false);
         self.send_button.set_label("停止");
@@ -535,6 +560,7 @@ impl Ui {
             }
         }
         self.input.set_editable(true);
+        self.update_badge();
         self.send_button.set_label("发送");
         match result {
             Ok(v) if route == "chat" => self.receive("state", Ok(v)),
@@ -550,7 +576,7 @@ impl Ui {
     fn bubble(&self, text: &str, user: bool) {
         let b = label(text, if user { "me" } else { "reply" });
         b.set_selectable(true);
-        b.set_max_width_chars(48);
+        b.set_max_width_chars((self.scroll.width() / 12).clamp(48, 100));
         b.set_halign(if user { Align::End } else { Align::Start });
         self.body.append(&b);
     }
@@ -590,7 +616,10 @@ impl Ui {
         if h <= 0 {
             return;
         }
-        if w < 360 {
+        self.identity
+            .set_orientation(if w < 540 { Vertical } else { Horizontal });
+        self.identity.set_spacing(if w < 540 { 2 } else { 8 });
+        if w < 420 {
             self.win.add_css_class("narrow")
         } else {
             self.win.remove_css_class("narrow")
@@ -612,11 +641,61 @@ impl Ui {
                 let size = if wide { h - 32 } else { h - 220 };
                 self.hero.picture.set_height_request(size.clamp(112, 300));
             }
-            Page::Chat => self
-                .hero
-                .picture
-                .set_height_request((h - 155).clamp(92, 192)),
+            Page::Chat => {
+                self.hero
+                    .picture
+                    .set_height_request((h - 155).clamp(92, 192));
+                if self.body.has_css_class("messages") {
+                    let mut child = self.body.first_child();
+                    while let Some(widget) = child {
+                        if let Some(label) = widget.downcast_ref::<Label>() {
+                            label.set_max_width_chars((w / 12).clamp(48, 100));
+                        }
+                        child = widget.next_sibling();
+                    }
+                }
+            }
             _ => (),
+        }
+    }
+    fn update_badge(&self) {
+        let state = self.state.borrow();
+        let header = &state["header"];
+        let status = self.status.borrow();
+        let (name, phase) = if state["voice"].is_object() && !header["voice"].is_string() {
+            ("旧版核心", "需重启")
+        } else if self.mode.get() == Page::Voice {
+            let phase = if status["offline"] == true {
+                "未连接"
+            } else if self.stops.get() > 0 || self.ending.get() {
+                "结束中"
+            } else {
+                status["summary"].as_str().unwrap_or("准备中")
+            };
+            (header["voice"].as_str().unwrap_or("语音"), phase)
+        } else {
+            let phase = if self.request.borrow().is_some() {
+                "思考中"
+            } else {
+                header["idle"].as_str().unwrap_or("准备中")
+            };
+            (header["chat"].as_str().unwrap_or("文字"), phase)
+        };
+        let color = match phase {
+            "待输入" | "聆听中" | "待唤醒" => "#169977",
+            "正在说话" => "#6959e5",
+            "识别中" | "思考中" | "连接中" | "准备中" => "#df8e2e",
+            "异常" | "启动失败" | "未连接" | "需重启" => "#c93653",
+            _ => "#908ca5",
+        };
+        let text = format!("●  {name} · {phase}");
+        if self.badge.text() != text {
+            self.badge.set_markup(&format!(
+                "<span foreground=\"{color}\" size=\"small\">●</span>  {} · {}",
+                glib::markup_escape_text(name),
+                glib::markup_escape_text(phase)
+            ));
+            self.badge.set_tooltip_text(Some(&text));
         }
     }
     fn pose(&self) {
@@ -624,6 +703,7 @@ impl Ui {
         let closing = self.stops.get() != 0;
         let ending = self.ending.get() && s["active"] == true;
         self.ending.set(ending);
+        self.update_badge();
         let active = !closing && !ending && s["active"] == true;
         let starting = !closing && s["starting"] == true;
         let running = s["running"] == true;
@@ -647,7 +727,7 @@ impl Ui {
         } else if failed {
             ("语音暂不可用", "重试对话")
         } else {
-            ("准备好了", "开始对话")
+            ("语音对话", "开始对话")
         };
         let phase = s["phase"]
             .as_str()
@@ -655,7 +735,7 @@ impl Ui {
             .unwrap_or("点击下方按钮开始对话");
         let hint = phase
             .strip_prefix("等待唤醒 · ")
-            .map(|word| format!("试着说「{word}」"));
+            .map(|word| format!("说「{word}」唤醒我"));
         let hint = if stopping || ending || headline == phase {
             "…"
         } else {
@@ -665,7 +745,12 @@ impl Ui {
             self.headline.set_text(headline)
         }
         if self.call.label().as_deref() != Some(call) {
-            self.call.set_label(call)
+            self.call.set_label(call);
+            if call == "结束对话" {
+                self.call.add_css_class("hangup");
+            } else {
+                self.call.remove_css_class("hangup");
+            }
         }
         if self.phase.text() != hint {
             self.phase.set_text(hint)
@@ -725,6 +810,7 @@ impl Ui {
             return;
         }
         let old = self.mode.replace(page);
+        self.update_badge();
         self.unsaved.take();
         self.notice.set_visible(false);
         if old == Page::Voice && page != Page::Voice {
@@ -871,6 +957,17 @@ impl Ui {
         dlg.present();
     }
     fn receive(self: &Rc<Self>, route: &str, result: Result<Value>) {
+        if route == "speaker-enroll" {
+            if let Some(done) = self.enrollment.take() {
+                done(
+                    result
+                        .as_ref()
+                        .ok()
+                        .and_then(|v| v["profile"].as_str())
+                        .map(str::to_owned),
+                );
+            }
+        }
         if result.is_err() && (route == "stop" || self.pending_page.get() == Some(route)) {
             self.closing.set(false);
         }
@@ -946,11 +1043,15 @@ impl Ui {
             "state" | "memory-state" | "save" | "chat-new" | "chat-open" | "clear"
             | "chat-delete" | "chat-rename" | "remember" | "forget" | "memory-edit"
             | "memory-apply" => {
+                if route == "state" && v["voice"].is_object() && !v["header"]["voice"].is_string() {
+                    self.notify("仍在连接旧版核心。请先退出旧后台，再打开新版。");
+                }
                 self.name.set_text(v["name"].as_str().unwrap_or("热狗"));
                 if v.get("keyError").is_none() {
                     v["keyError"] = self.state.borrow()["keyError"].clone();
                 }
                 self.state.replace(v);
+                self.update_badge();
                 match route {
                     "save" => {
                         self.show(Page::Chat);

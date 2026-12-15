@@ -1,7 +1,0 @@
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#eee9ff,#fafafd 72%);color:#302948;font:15px/1.55 "Microsoft YaHei",sans-serif;display:grid;place-items:center;padding:20px}
-main{padding:clamp(18px,5vw,34px);width:min(530px,100%);background:white;border:1px solid #e9e6f8;border-radius:26px;box-shadow:0 18px 64px #3f205414}
-header,.buttons{display:flex;align-items:center;gap:14px}img{width:86px}small{font-weight:bold;color:#7059c3}h1{font-size:24px;margin:0}
-p{color:#706984;font-size:14px}label{display:block;font-weight:600;margin:16px 0}
-input,button,output{border:1px solid #e2dfed;border-radius:12px;padding:11px 14px;font:inherit}
-input{display:block;width:100%;margin-top:5px;font-size:14px;font-weight:400}
-button{background:white;color:#564a74;cursor:pointer}button:disabled{opacity:.5}#check{background:#6851cc;border:0;flex:1;color:white}output{margin-top:20px;display:block;background:#f7f5ff;overflow-wrap:anywhere;color:#514196}

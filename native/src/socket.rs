@@ -50,11 +50,13 @@ pub fn request(dir: &Path, route: &str, data: Value) -> Result<Value> {
     };
     let exchange = || -> std::io::Result<String> {
         s.set_write_timeout(Some(Duration::from_secs(4)))?;
-        s.set_read_timeout(Some(Duration::from_secs(if route == "chat" {
-            120
-        } else {
-            10
-        })))?;
+        s.set_read_timeout(Some(Duration::from_secs(
+            if matches!(route, "chat" | "speaker-enroll") {
+                120
+            } else {
+                10
+            },
+        )))?;
         s.write_all(body.as_bytes())?;
         s.shutdown(Shutdown::Write)?;
         let mut response = String::new();

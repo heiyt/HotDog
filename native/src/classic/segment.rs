@@ -1,6 +1,7 @@
 //! The capture clock is the microphone (20 ms frames), not the UI polling rate.
-//! End a clip early enough to overlap recognition with the user's pause.
-//! The remaining silence is still required before handing text to chat.
+//! Files close early to overlap the user's pause. Streams stay open through
+//! short hesitations and hand off audio as it arrives, including quiet frames.
+use super::STREAM_CHUNK as BLOCK;
 use crate::audio::Frame;
 use std::collections::VecDeque;
 
@@ -8,6 +9,7 @@ const PRE_ROLL: usize = 16;
 const ONSET: usize = 3;
 const TAIL: usize = 6;
 pub(super) const MAX_SAMPLES: usize = 30 * 16_000;
+const STREAM_FRAMES: usize = 120 * 50;
 
 #[derive(Default)]
 pub(super) struct Segment {
@@ -16,6 +18,7 @@ pub(super) struct Segment {
     hot: usize,
     quiet: usize,
     elapsed: usize,
+    streaming: bool,
 }
 pub(super) enum Change {
     Start,
@@ -24,11 +27,28 @@ pub(super) enum Change {
 }
 
 impl Segment {
+    pub fn streaming() -> Self {
+        Self {
+            streaming: true,
+            ..Self::default()
+        }
+    }
     pub fn speaking(&self) -> bool {
-        !self.samples.is_empty()
+        self.elapsed != 0
     }
     pub fn candidate(&self) -> bool {
         self.hot > 0
+    }
+    // The initial pre-roll may be longer than one block. Keep its remainder.
+    pub fn take_block(&mut self) -> Option<Vec<i16>> {
+        if !self.streaming || self.samples.len() < BLOCK {
+            return None;
+        }
+        let mut tail = Vec::with_capacity(BLOCK);
+        tail.extend_from_slice(&self.samples[BLOCK..]);
+        let mut block = std::mem::replace(&mut self.samples, tail);
+        block.truncate(BLOCK);
+        Some(block)
     }
     pub fn update(&mut self, frame: &Frame, active: bool, pause: usize) -> Change {
         self.hot = if active { self.hot + 1 } else { 0 };
@@ -52,14 +72,21 @@ impl Segment {
         // A click (one or two positive frames) must not restart the pause.
         // If speech is just starting, wait for the third frame before cutting.
         self.quiet = if self.hot >= ONSET { 0 } else { self.quiet + 1 };
-        let short = self.elapsed - self.quiet < 23;
-        let cut = pause.min(if short { 21 } else { 30 });
-        if self.samples.len() < MAX_SAMPLES && (self.quiet < cut || self.candidate()) {
+        let (cut, at_limit) = if self.streaming {
+            (pause, self.elapsed >= STREAM_FRAMES)
+        } else {
+            let short = self.elapsed - self.quiet < 23;
+            (
+                pause.min(if short { 21 } else { 30 }),
+                self.samples.len() >= MAX_SAMPLES,
+            )
+        };
+        if !at_limit && (self.quiet < cut || self.candidate()) {
             return Change::None;
         }
         let silence = self.quiet;
         let mut pcm = std::mem::take(&mut self.samples);
-        if !self.candidate() {
+        if !self.streaming && !self.candidate() {
             pcm.truncate(pcm.len().saturating_sub(silence.saturating_sub(TAIL) * 320));
         }
         self.hot = 0;
@@ -72,6 +99,53 @@ impl Segment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn streaming_keeps_pre_roll_and_all_samples_across_a_hesitation() {
+        let mut s = Segment::streaming();
+        let mut audio = Vec::new();
+        let mut starts = 0;
+        // More than a file's cutoff but shorter than a 1 s user pause.
+        for i in 0..150 {
+            let voiced = (30..52).contains(&i) || (94..100).contains(&i);
+            match s.update(&[i; 320], voiced, 50) {
+                Change::Start => starts += 1,
+                Change::End { pcm, silence } => {
+                    assert_eq!((i, silence), (149, 50));
+                    assert!(pcm.len() <= BLOCK);
+                    audio.extend(pcm);
+                }
+                Change::None => {}
+            }
+            if let Some(chunk) = s.take_block() {
+                assert_eq!(chunk.len(), BLOCK);
+                audio.extend(chunk);
+            }
+        }
+        assert_eq!(starts, 1);
+        assert!(!s.speaking());
+        assert_eq!(audio, (17..150).flat_map(|i| [i; 320]).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn long_stream_does_not_buffer_a_whole_recording_or_end_at_file_limit() {
+        let mut s = Segment::streaming();
+        let mut samples = 0;
+        for frame in 1..=STREAM_FRAMES {
+            let change = s.update(&[21; 320], true, 25);
+            if let Change::End { pcm, silence } = change {
+                assert_eq!(frame, STREAM_FRAMES);
+                assert_eq!(silence, 0);
+                samples += pcm.len();
+            }
+            if let Some(chunk) = s.take_block() {
+                samples += chunk.len();
+            }
+            assert!(s.samples.len() < BLOCK);
+        }
+        assert_eq!(samples, STREAM_FRAMES * 320);
+        assert!(!s.speaking());
+    }
+
     #[test]
     fn short_phrase_and_noise_tail() {
         let mut s = Segment::default();

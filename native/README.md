@@ -1,4 +1,4 @@
-# 热狗 8.0.1 · 安装与运行
+# 热狗 8.1.0 · 安装与运行
 
 如果你只想聊天，打开应用，进「设置」保存模型和密钥即可。设备控制、声纹和串口都可选。升级前先正常关闭旧版，备份个人数据目录，把新版解压到单独目录。切换自启路径时，在新程序的设置页重新保存一次。不要在新旧版本中同时打开同一份数据。
 
@@ -16,15 +16,28 @@ Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有�
 
 - 点「＋」新建聊天。当前有消息时会自动收入历史，重启继续上次聊天。点历史入口可以打开、重命名或删除已保存的聊天，也可以清空当前聊天。标题限 1 至 48 个字符，重新打开后会保留。删除前会请求确认，删除后无法恢复。切换或清空当前聊天会停止当前语音。
 - 在「记忆」中逐条增删或修改。删除聊天不会清除独立记忆，想让角色忘记一件事需要单独删除那条记忆。
-- 设置分为角色、语音、文字模型和经典语音四组。角色页可以更换应用内形象。默认小狗支持头、耳、尾独立运动。三文件形象包使用一张透明底图和独立的眼嘴定位，导入时请保留配置和两张 SVG。形象包只改变应用内的外观。
+- 设置分为「角色」「语音」「文字」「声纹」四组。「语音」中先选择对话方式，经典模式下向下依次设置语音识别、语音合成、唤醒与收音。「文字」管理聊天模型，绿色「待输入」表示本地配置已就绪，尚未验证网络和密钥有效性。切换标签可保留本次编辑，点击「保存设置」后生效。
+- 角色页可以更换应用内形象，导入后立即生效。默认小狗支持头、耳、尾独立运动。三文件形象包使用一张透明底图和独立的眼嘴定位，导入时请保留配置和两张 SVG。形象包只改变应用内的外观。
+- 三端共用的解析器会从助手回复首尾提取情绪，再显示和朗读正文。旧聊天在打开时同步清理，用户原话和正文中引用的示例会保留。经典模式下，如果首句没有情绪前缀，会等回复完整再朗读，以便使用末尾的情绪。
 - 在「设置」中点密钥旁的移除按钮后可以撤销，确认并保存才会删除。取消设置会保留旧密钥。
-- 8.0.1 的 Android 安装版本码为 801。Linux 升级前请先退出旧后台，使用用户服务时重新安装包内的服务文件，检查它指向新目录 `hotdog8`。
+- Android 安装版本码为 810。Linux 升级前请先用 `./hotdog-core --shutdown` 退出旧后台。使用用户服务时先运行 `systemctl --user stop hotdog-voice`，更新后检查服务文件指向的目录。若顶栏显示「旧版核心」，请先退出旧后台再打开新版。
 
 ## 经典语音的停顿与识别
 
-「停顿时长」决定一句话结束前留给你补充的时间。8.0.1 会在静音约 420 毫秒（短句）或 600 毫秒（普通句）后开始分段识别。若设置更短，则按设置值分段。识别时仍可继续说话，每段仅上传一次，结果按顺序合并。多次停顿可能产生多次识别请求。调小停顿可以更快结束一轮，过短则容易中途断句。
+在「设置 → 语音 → 语音模式」选「经典模式」，在同一页的「语音识别 → 识别方式」选下表中的一项，保存后重新进入语音页。已有的文字模型和语音合成设置可以继续用。
 
-在桌面终端调试时，可仅为当前进程设置环境变量 `HOTDOG_ASR_TIMING=1`，用 `hotdog-core --talk` 启动已配置经典模式的客户端。计时行给出录音长度、静音、排队和请求耗时（毫秒）及是否成功，不包含密钥、原始音频或转写内容。使用真实接口时按服务商规则计费。
+| 识别方式 | 需要填写 | 录音何时发送 |
+| --- | --- | --- |
+| 普通识别（文件） | 例如硅基流动的完整接口地址、模型和密钥 | 短句静音约 420 毫秒、普通句约 600 毫秒后分段上传 WAV。如果用户设置的停顿更短，以设置为准。多次停顿可能产生多次请求 |
+| 豆包流式 2.0 | 豆包语音 API Key，所属项目要有流式语音识别 2.0 小时版权限 | 通话中检测到人声后建立 WebSocket，连同短暂的起声前录音，边说边上传 16 kHz 单声道 PCM。停顿达到设定值后发送末包，等最终稿再交给文字模型 |
+
+默认保留普通识别。两种识别方式分别保存密钥，失败时不会自动将录音转发给另一家。流式识别与「豆包实时语音」也分别配置。遇到 HTTP 403，请在[豆包语音控制台](https://console.volcengine.com/speech/new/setting/activate)核对密钥所属项目、服务状态和[小时版资源](https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-automatic-speech-recognition-websocket?lang=zh) `volc.seedasr.sauc.duration`。完整实时对话能用并不能证明这项资源也已授权。
+
+顶栏的「经典语音」「豆包识别」「豆包」分别对应文件识别、流式识别和完整实时对话。旁边显示待唤醒、聆听、识别、思考、说话或异常。流式识别在「聆听中」就可能已开始发送，显示「识别中」时正在等结果。「停顿时长」可设为 500–3000 毫秒，过短容易把话从中间断开。
+
+**回退前请注意**　首次通过界面保存或移除豆包流式密钥后，8.0.1 无法读取新格式的配置，回退时需要升级前的备份。Windows 可在解压目录用 PowerShell 执行 `.\HotDog.exe --data-dir .\test-data`，Linux 可执行 `./hotdog-ui --data-dir ./test-data`，在新的空目录里测试。测试时保持登录自启关闭。
+
+在桌面终端调试时，可仅为当前进程设置环境变量 `HOTDOG_ASR_TIMING=1`，用 `hotdog-core --talk` 启动已配置经典模式的客户端。普通识别显示录音长度、静音、排队和请求耗时。流式识别成功后显示从起声到提交末包的 `capture_ms` 和提交后等待结果的 `final_wait_ms`，单位均为毫秒。计时行不含密钥、原始音频或转写内容。使用真实接口时按服务商规则计费。
 
 ## 配置语音
 
@@ -39,7 +52,7 @@ Windows 的 WinUI、.NET 和 Rust 运行文件都在压缩包中。程序没有�
 
 ```sh
 mkdir -p ~/.local/opt
-tar -xzf HotDog-8.0.1-linux-arm64.tar.gz -C ~/.local/opt
+tar -xzf HotDog-8.1.0-linux-arm64.tar.gz -C ~/.local/opt
 cd ~/.local/opt/hotdog8
 ./hotdog-core --devices
 ./hotdog-ui
@@ -61,7 +74,17 @@ chmod 600 "$data_dir/providers.json"
 nano "$data_dir/providers.json"
 ```
 
-在已有 JSON 的 `seeduplex` 对象中填写 `key`，保留其他配置。用经典模式则填写 chat、asr 和 tts。此预设文件是明文，界面中保存过的同类设置优先。避免在命令行、截图和仓库里暴露密钥。
+经典模式填写 `chat` 和 `tts`。普通识别填写 `asr`，豆包流式识别在同级对象 `"doubaoAsr": {"key": "在此填写豆包语音密钥"}` 中填写。预设文件是明文，界面中保存过的同类设置优先。不要把密钥写在命令行、截图或仓库里。
+
+配置好流式识别后，在没有其他核心占用数据目录时运行以下命令。
+
+```sh
+./hotdog-core --set-voice classic 你好热狗
+./hotdog-core --set-asr doubao
+./hotdog-core --voice
+```
+
+退出后执行 `./hotdog-core --set-asr file` 可切回普通识别。`--set-asr` 只改经典模式的识别方式。若想用完整豆包实时语音，填写 `seeduplex` 下的 `key`，然后运行以下命令。
 
 ```sh
 ./hotdog-core --check-seed
@@ -105,15 +128,23 @@ Windows 用默认音频输出，亮度需要主显示器支持 DDC/CI。Linux �
 
 ## 可选声纹筛选
 
-将单独下载的 campplus.onnx 放到 Windows 或 Linux 程序旁，把 HOTDOG_SPEAKER_WAV 指向本人同意使用的 2–8 秒单人 16 kHz WAV。取消该环境变量即可关闭。样本留在本机。筛选会增加延迟，可能漏过他人或误拒本人，不能用作身份认证。
+8.1.0 三端安装包均已包含 CAM++。默认关闭，经典和豆包实时语音都能使用。
+
+1. 打开「设置 → 声纹」，在安静处点击「录入声纹」。这会结束当前语音通话。允许麦克风权限后，保持日常说话的距离，连续说话约 4 秒。
+2. 录入成功后会选中「启用声纹筛选」。点「保存设置」后重新进入语音页。录入时仅在本机计算声纹特征，加密保存特征，不保存或上传录入音频。
+3. 关闭筛选可以保留样本。重新录入、删除也要点「保存设置」才生效，放弃修改可以保留原声纹。
+
+声纹筛选会增加约 0.7 秒缓冲和模型推理耗时。多人同时说话、远距离或强噪声环境下可能误判。它不能用于身份认证，也不能把重叠的人声分离出来。
+
+无桌面环境仍可把 `HOTDOG_SPEAKER_WAV` 指向本人同意使用的 2–8 秒单人 16 kHz WAV。启用应用内声纹时优先使用应用录入的特征。暂停或删除后仍会回退到外部文件，完全关闭需同时取消该环境变量并重启核心。
 
 ## 从源码构建
 
-在仓库的 native 目录使用稳定版 Rust。旧版 Web 客户端及其测试保留在上一级目录，8.0.1 的发布入口在本目录。
+在仓库的 native 目录使用稳定版 Rust。仓库根目录的 Rust 包提供共享库，本目录提供原生运行时、桌面程序与 Android JNI 接口。
 
 - Linux 本机需要 pkg-config、GTK 4 和 ALSA 开发包。运行 `cargo build --locked --release --bins`。Windows 交叉编译示例见 cross.ps1 和 gtk-libs.py，需要 Zig、Rust 的 aarch64-unknown-linux-gnu 目标、Python 和 tar。
-- Windows 需要 MSVC、Windows SDK、.NET 8 SDK。用 `cargo build --release --locked --target x86_64-pc-windows-msvc --lib --bin hotdog-core`，再用 `dotnet publish windows/HotDog.csproj -c Release -o windows/bin/publish801`。将 hotdog_runtime.dll、hotdog-core.exe 和仓库 ui/icon.ico 复制到发布目录。保留 .pri 与 .xbf 文件。
+- Windows 需要 MSVC、Windows SDK、.NET 8 SDK。用 `cargo build --release --locked --target x86_64-pc-windows-msvc --lib --bin hotdog-core`，再用 `dotnet publish windows/HotDog.csproj -c Release -o windows/bin/publish810`。将 hotdog_runtime.dll、hotdog-core.exe 和仓库 ui/icon.ico 复制到发布目录。保留 .pri 与 .xbf 文件。
 - Android 使用 NDK r28c、JDK 17、SDK 36、Gradle 8.13。指定 NDK 的 aarch64-linux-android26-clang 作为链接器和 CC。构建 `cargo build --release --locked --target aarch64-linux-android --lib`，将 libhotdog_runtime.so 复制到 mobile/src/main/jniLibs/arm64-v8a，再进入 mobile 运行 `gradle assembleRelease`。不要分发个人签名私钥。
-- 在 native 目录运行 `cargo test --release --locked --features legacy`，覆盖共享核心、音频、状态机和保留的旧版组件。打包用 PowerShell 7.3 以上执行 `./package.ps1 -PublishDir windows/bin/publish801`，只传新建的干净发布目录。
+- 分别在仓库根目录和 native 目录运行 `cargo test --release --locked`，覆盖共享核心、音频、状态机及模拟接口。打包用 PowerShell 7.3 以上执行 `./package.ps1 -PublishDir windows/bin/publish810`，只传新建的干净发布目录。
 
 项目代码采用 Apache-2.0。第三方库及模型按各自许可分发。

@@ -16,9 +16,4 @@ fn main() {
         println!("cargo:rerun-if-changed=../ui/icon.rc");
     }
 }
-mod windows_icon {
-    include!("../build.rs");
-    pub fn embed() {
-        main()
-    }
-}
+mod windows_icon;

@@ -1,111 +1,154 @@
+//! Both transports share a single microphone clock. Do not hand text to
+//! chat while more speech, a candidate onset, a pause or a result is pending.
 use super::{
-    segment::{Change, Segment, MAX_SAMPLES},
-    task::Task,
+    file::Files,
+    segment::{Change, Segment},
+    stream::Streams,
 };
-use crate::audio::{self, Frame};
+use crate::audio::Frame;
 use hotdog::{App, Result};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use serde_json::Value;
+use std::sync::Arc;
 
-struct Clip {
-    pcm: Vec<i16>,
-    silence: usize,
-    ended: Instant,
+enum Backend {
+    File(Files),
+    Doubao(Streams),
 }
-impl Clip {
-    fn start(self, app: &Arc<App>) -> Result<Task<String>> {
-        let app = app.clone();
-        let budget = app.asr_timeout(self.pcm.len()) + Duration::from_secs(2);
-        Task::start("识别服务", budget, move || {
-            let start = Instant::now();
-            let text = app.transcribe(&audio::wav(&self.pcm));
-            if std::env::var_os("HOTDOG_ASR_TIMING").is_some() {
-                eprintln!(
-                    "ASR audio_ms={} silence_ms={} queue_ms={} request_ms={} ok={}",
-                    self.pcm.len() / 16,
-                    self.silence * 20,
-                    start.duration_since(self.ended).as_millis(),
-                    start.elapsed().as_millis(),
-                    text.is_ok()
-                );
-            }
-            text
-        })
+impl Backend {
+    fn busy(&self) -> bool {
+        match self {
+            Self::File(files) => files.busy(),
+            Self::Doubao(streams) => streams.busy(),
+        }
     }
 }
 
-// One upload per clip. Keep only new audio while the previous upload is in
-// flight. A transcript cannot be committed until all three conditions hold:
-// the server has replied, no new speech is starting and the pause has elapsed.
-#[derive(Default)]
+fn use_stream(cfg: &Value) -> Result<bool> {
+    match cfg.get("asrProvider") {
+        None => Ok(false),
+        Some(v) if v == "file" => Ok(false),
+        Some(v) if v == "doubao" => Ok(true),
+        _ => Err("请选择有效的语音识别服务".into()),
+    }
+}
+
+pub(crate) fn validate_asr(app: &App, state: &Value) -> Result<()> {
+    if use_stream(&state["voice"])? {
+        app.doubao_asr_key()?;
+    } else if state["services"]["asr"]["url"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err("请先设置语音识别接口".into());
+    }
+    Ok(())
+}
+
 pub(super) struct Recognition {
     segment: Segment,
-    current: Option<Task<String>>,
-    queued: Option<Clip>,
+    backend: Backend,
     text: String,
     remaining: usize,
 }
 
-impl Recognition {
-    pub fn busy(&self) -> bool {
-        self.segment.speaking()
-            || self.current.is_some()
-            || self.queued.is_some()
-            || !self.text.is_empty()
+impl Default for Recognition {
+    fn default() -> Self {
+        Self {
+            segment: Segment::default(),
+            backend: Backend::File(Files::default()),
+            text: String::new(),
+            remaining: 0,
+        }
     }
+}
+impl Recognition {
+    pub fn new(app: &App, cfg: &Value) -> Result<Self> {
+        if use_stream(cfg)? {
+            Ok(Self {
+                segment: Segment::streaming(),
+                backend: Backend::Doubao(Streams::new(app.doubao_asr_key()?)),
+                ..Self::default()
+            })
+        } else {
+            Ok(Self::default())
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.segment.speaking() || self.backend.busy() || !self.text.is_empty()
+    }
+
     pub fn capturing(&self) -> bool {
         self.segment.speaking()
     }
 
-    // Returns true only at a confirmed onset (also used to interrupt playback).
-    pub fn feed(&mut self, frame: &Frame, voiced: bool, pause: usize) -> Result<bool> {
-        self.remaining = self.remaining.saturating_sub(1);
-        match self.segment.update(frame, voiced, pause) {
-            Change::Start => return Ok(true),
-            Change::End { pcm, silence } => {
-                self.remaining = pause.saturating_sub(silence);
-                if let Some(queued) = &mut self.queued {
-                    if queued.pcm.len() + pcm.len() > MAX_SAMPLES {
-                        return Err("识别积压超过 30 秒，请稍后再说一次".into());
-                    }
-                    queued.pcm.extend(pcm);
-                    queued.silence = silence;
-                } else {
-                    self.queued = Some(Clip {
-                        pcm,
-                        silence,
-                        ended: Instant::now(),
-                    });
-                }
-            }
-            Change::None => {}
-        }
-        Ok(false)
+    pub fn reset_turn(&mut self) {
+        self.segment = match self.backend {
+            Backend::File(_) => Segment::default(),
+            Backend::Doubao(_) => Segment::streaming(),
+        };
     }
 
-    // Forget the failed question, without discarding the start of a new
-    // phrase that arrived while the failed request was in flight.
+    // Only a confirmed onset can interrupt playback. A cloud endpoint
+    // never controls the local microphone or starts another chat request.
+    pub fn feed(&mut self, frame: &Frame, voiced: bool, pause: usize) -> Result<bool> {
+        self.remaining = self.remaining.saturating_sub(1);
+        let change = self.segment.update(frame, voiced, pause);
+        let started = matches!(change, Change::Start);
+        if let Backend::Doubao(streams) = &mut self.backend {
+            if started {
+                streams.start()?;
+            }
+            if let Some(pcm) = self.segment.take_block() {
+                streams.push(pcm, false)?;
+            }
+        }
+        if let Change::End { pcm, silence } = change {
+            self.remaining = pause.saturating_sub(silence);
+            match &mut self.backend {
+                Backend::File(files) => files.enqueue(pcm, silence)?,
+                Backend::Doubao(streams) => streams.push(pcm, true)?,
+            }
+        }
+        Ok(started)
+    }
+
     pub fn discard_batch(&mut self) {
         self.text.clear();
-        self.current = None;
-        self.queued = None;
         self.remaining = 0;
+        match &mut self.backend {
+            Backend::File(files) => *files = Files::default(),
+            Backend::Doubao(streams) => streams.cancel(),
+        }
     }
 
     pub fn poll(&mut self, app: &Arc<App>) -> Result<Option<String>> {
-        if let Some(job) = &self.current {
-            let Some(part) = job.poll()? else {
-                return Ok(None);
-            };
-            self.current = None;
-            self.received(&part)?;
-        }
-        if let Some(clip) = self.queued.take() {
-            self.current = Some(clip.start(app)?);
+        let part = match &mut self.backend {
+            Backend::File(files) => files.poll(app).inspect_err(|_| self.discard_batch())?,
+            Backend::Doubao(streams) => streams.poll().inspect_err(|_| self.text.clear())?,
+        };
+        if let Some(text) = part {
+            self.received(text.trim())
+                .inspect_err(|_| self.discard_batch())?;
         }
         Ok(self.take_ready())
+    }
+
+    #[cfg(test)]
+    fn files(&mut self) -> &mut Files {
+        let Backend::File(files) = &mut self.backend else {
+            panic!("expected file ASR")
+        };
+        files
+    }
+
+    #[cfg(test)]
+    pub fn mock_server(&mut self, addr: std::net::SocketAddr) {
+        let Backend::Doubao(streams) = &mut self.backend else {
+            panic!("expected Doubao ASR")
+        };
+        streams.mock = Some(addr);
     }
 
     fn received(&mut self, part: &str) -> Result<()> {
@@ -117,7 +160,7 @@ impl Recognition {
             if self.text.chars().nth(3000).is_some() {
                 return Err("消息不能超过 3000 字".into());
             }
-        } else if self.text.is_empty() && self.queued.is_none() && !self.segment.speaking() {
+        } else if self.text.is_empty() && !self.backend.busy() && !self.segment.speaking() {
             return Err("没有识别到语音，请再说一次".into());
         }
         Ok(())
@@ -126,8 +169,7 @@ impl Recognition {
     fn take_ready(&mut self) -> Option<String> {
         if self.remaining != 0
             || self.text.is_empty()
-            || self.current.is_some()
-            || self.queued.is_some()
+            || self.backend.busy()
             || self.segment.speaking()
             || self.segment.candidate()
         {
@@ -156,8 +198,8 @@ mod tests {
             }
             for quiet in 1..=pause {
                 r.feed(&[0; 320], false, pause).unwrap();
-                assert_eq!(r.queued.is_some(), quiet == cut);
-                if let Some(clip) = r.queued.take() {
+                assert_eq!(r.files().queued.is_some(), quiet == cut);
+                if let Some(clip) = r.files().queued.take() {
                     assert_eq!(clip.silence, cut);
                     r.received("测试").unwrap();
                 }
@@ -192,7 +234,7 @@ mod tests {
             r.feed(&[0; 320], false, 50).unwrap();
         }
         assert!(r.take_ready().is_none());
-        assert!(r.queued.take().is_some());
+        assert!(r.files().queued.take().is_some());
         r.received("").unwrap();
         assert_eq!(r.take_ready().as_deref(), Some("你好"));
         assert!(r.take_ready().is_none());
@@ -211,7 +253,7 @@ mod tests {
         for _ in 0..50 {
             r.feed(&[0; 320], false, 50).unwrap();
         }
-        let clip = r.queued.take().unwrap();
+        let clip = r.files().queued.take().unwrap();
         assert!(clip.pcm.starts_with(&[45; 320 * 4]));
         r.received("新的问题").unwrap();
         assert_eq!(r.take_ready().as_deref(), Some("新的问题"));

@@ -4,6 +4,7 @@ mod credentials;
 mod emotion;
 mod memory;
 mod providers;
+mod speaker_profile;
 use emotion::Tone;
 mod farewell;
 mod robot;
@@ -22,7 +23,7 @@ pub fn check_speech(request: &[u8]) -> Result<Value> {
 }
 use serde_json::{json, Value};
 pub use state::Vault;
-use state::{Data, Services, Store};
+use state::{Data, Services, Store, SERVICE_IDS};
 use std::{
     path::Path,
     sync::{
@@ -149,6 +150,8 @@ impl App {
     }
     fn view(&self, d: &Data) -> Value {
         let mut v = json!(d);
+        v["voice"].as_object_mut().unwrap().remove("speakerProfile");
+        v["speakerEnrolled"] = json!(!d.voice.speaker_profile.is_empty());
         v["chatEpoch"] = json!(self.chat_epoch());
         let p = &d.services;
         v["asrTimeoutSeconds"] = json!(providers::asr_limits(&p.asr));
@@ -157,7 +160,8 @@ impl App {
             "chat": !p.chat.key.is_empty(),
             "asr": !p.asr.key.is_empty(),
             "tts": !p.tts.key.is_empty(),
-            "seeduplex": !p.seeduplex.key.is_empty()
+            "seeduplex": !p.seeduplex.key.is_empty(),
+            "doubaoAsr": !p.doubao_asr.key.is_empty()
         });
         v["hardware"] = self.robot.state();
         v
@@ -246,6 +250,9 @@ impl App {
                 let Some(end) = preview_end(raw, &mut scanned) else {
                     return Ok(());
                 };
+                if !emotion::has_prefix(raw) {
+                    return Ok(());
+                }
                 if let Ok((text, tone)) = emotion::unpack(&raw[..end]) {
                     if !text.starts_with("[end]") {
                         let tone = tone.transition(Tone::previous(&snapshot));
@@ -418,45 +425,20 @@ impl App {
         match path {
             "/api/settings" => {
                 if let Some(conf) = v.get("voice") {
-                    next.voice =
-                        serde_json::from_value(conf.clone()).map_err(|_| "请检查语音对话设置")?;
-                    if conf.get("seedVoice").is_none() {
-                        next.voice.seed_voice.clone_from(&st.data.voice.seed_voice);
+                    next.voice = next.voice.updated(conf)?;
+                    if !next.voice.speaker_profile.is_empty()
+                        && (next.voice.speaker_profile != st.data.voice.speaker_profile
+                            || (next.voice.speaker_filter && !st.data.voice.speaker_filter))
+                    {
+                        st.open_speaker_profile(&next.voice.speaker_profile)?;
                     }
-                    next.voice.validate()?;
                 }
                 next.name = field(v, "name")?.to_owned();
                 next.persona = field(v, "persona")?.to_owned();
                 if next.name.chars().count() > 24 || next.persona.chars().count() > 1500 {
                     return Err("名字或角色设定太长".into());
                 }
-                let mut p: Services =
-                    serde_json::from_value(v["services"].clone()).map_err(|_| "请检查接口配置")?;
-                if p.chat.url.trim().is_empty()
-                    && (!p.chat.key.is_empty() || !p.chat.model.is_empty())
-                {
-                    return Err("对话接口地址为空，请选择 DeepSeek 预设，或清空这一组设置".into());
-                }
-                for (name, endpoint) in [("语音识别", &p.asr), ("语音合成", &p.tts)] {
-                    if endpoint.url.trim().is_empty() && !endpoint.key.trim().is_empty() {
-                        return Err(format!("请先填写{name}接口地址，再保存密钥"));
-                    }
-                }
-                p.merge_keys(&next.services);
-                if v["removeKeys"]["seeduplex"] == true {
-                    p.seeduplex.key.clear();
-                }
-                for (id, endpoint) in [
-                    ("chat", &mut p.chat),
-                    ("asr", &mut p.asr),
-                    ("tts", &mut p.tts),
-                ] {
-                    if v["removeKeys"][id] == true {
-                        endpoint.key.clear();
-                    }
-                }
-                p.check()?;
-                next.services = p;
+                next.services = next.services.updated(v, &next.voice)?;
                 if let Some(enabled) = v["expressive"].as_bool() {
                     next.expressive = enabled
                 }
@@ -481,7 +463,7 @@ impl App {
             _ => return Err("未知操作".into()),
         }
         if path == "/api/settings" {
-            let explicit = ["chat", "asr", "tts", "seeduplex"].map(|id| {
+            let explicit = SERVICE_IDS.map(|id| {
                 v["removeKeys"][id] == true
                     || v["services"][id]["key"]
                         .as_str()
@@ -516,6 +498,21 @@ impl App {
             64_000
         }
     }
+    /// Only the fixed streaming transport can request this key. Never fall
+    /// back to a different service's credentials when switching providers.
+    pub fn doubao_asr_key(&self) -> Result<String> {
+        let store = self.store.lock().unwrap();
+        let data = &store.data;
+        if !data.voice.uses_doubao_asr() {
+            return Err("请在经典模式中选择豆包流式识别并保存".into());
+        }
+        let key = &data.services.doubao_asr.key;
+        if key.is_empty() {
+            return Err("请先填写豆包流式识别 API Key 并保存".into());
+        }
+        Ok(key.clone())
+    }
+
     /// HTTP budget for mono 16 kHz PCM, excluding the WAV header.
     pub fn asr_timeout(&self, sample_count: usize) -> std::time::Duration {
         let store = self.store.lock().unwrap();
@@ -529,7 +526,14 @@ impl App {
             return Err("数据过大".into());
         }
         // Release the store before any DNS lookup or provider I/O.
-        let endpoint = self.store.lock().unwrap().data.services.asr.clone();
+        let endpoint = {
+            let store = self.store.lock().unwrap();
+            let data = &store.data;
+            if data.voice.uses_doubao_asr() {
+                return Err("已选择豆包流式识别，无法使用文件识别接口".into());
+            }
+            data.services.asr.clone()
+        };
         providers::transcribe(&endpoint, wav)
     }
 

@@ -20,7 +20,7 @@ mod protocol;
 #[path = "../../src/seed/resolve.rs"]
 pub mod resolve;
 #[cfg(not(test))]
-fn addresses() -> Result<Vec<std::net::SocketAddr>> {
+pub(crate) fn addresses() -> Result<Vec<std::net::SocketAddr>> {
     resolve::addresses().map(|v| v.0)
 }
 
@@ -192,11 +192,8 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
     if seed {
         app.seed_config()?;
     } else {
-        for (id, name) in [
-            ("asr", "语音识别"),
-            ("tts", "语音合成"),
-            ("chat", "对话模型"),
-        ] {
+        classic::validate_asr(app, &state)?;
+        for (id, name) in [("tts", "语音合成"), ("chat", "对话模型")] {
             if state["services"][id]["url"]
                 .as_str()
                 .unwrap_or("")
@@ -235,7 +232,7 @@ pub fn run(app: &Arc<App>, control: &Control, override_word: Option<&str>) -> Re
         let mut s = Session {
             app,
             control,
-            audio: Audio::open()?,
+            audio: Audio::open_filtered(crate::speaker::Speaker::configured(app)?)?,
             settings: cfg.clone(),
             extended: state["hardware"]["boardV1"] == true,
             speaking: false,

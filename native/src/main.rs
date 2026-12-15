@@ -1,18 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#[cfg(feature = "legacy")]
-mod art;
 #[path = "../../src/cli.rs"]
 mod cli;
-#[cfg(feature = "legacy")]
-mod desktop;
 use hotdog_runtime::{audio, device, voice, wake};
-#[cfg(all(target_os = "linux", not(feature = "legacy")))]
+#[cfg(target_os = "linux")]
 mod service;
 use hotdog::{App, Result};
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, process::ExitCode, sync::Arc};
 
-const USAGE: &str = "热狗 8.0.1 · Rust 核心
+const USAGE: &str = "热狗 8.1.0 · Rust 核心
 hotdog-core                Linux 后台服务，图形界面请运行 hotdog-ui
 Linux 可用 --status 查询后台、--stop 关麦、--shutdown 退出后台
 hotdog-core --voice               本地等待唤醒，告别后继续待机
@@ -24,6 +20,7 @@ hotdog-core --approve 确认码       只批准这一次操作（30 秒有效）
 hotdog-core --deny 确认码          拒绝本次操作
 hotdog-core --check-seed          检查豆包网络，不发起通话
 hotdog-core --set-voice 模式 唤醒词  保存语音设置，模式为 classic 或 seeduplex
+hotdog-core --set-asr file|doubao  选择经典模式的普通识别或豆包流式识别
 hotdog-core --check-wake 词 文件   用本机 16 kHz WAV 检查唤醒，不联网
 可附加 --data-dir 目录。--voice 可附加 --wake 你好热狗 临时指定唤醒词。";
 
@@ -48,6 +45,7 @@ fn run() -> Result<()> {
     let mut mode = String::new();
     let mut word = None;
     let mut engine = None;
+    let mut asr = None;
     let mut approval = String::new();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -57,7 +55,7 @@ fn run() -> Result<()> {
                 println!("{USAGE}");
                 return Ok(());
             }
-            #[cfg(all(target_os = "linux", not(feature = "legacy")))]
+            #[cfg(target_os = "linux")]
             "--status" | "--stop" | "--shutdown" if mode.is_empty() => mode = a,
             "--devices" => return audio::devices(),
             "--check-seed" => return voice::resolve::check_network(),
@@ -74,6 +72,14 @@ fn run() -> Result<()> {
                 )
             }
             "--cli" | "--voice" | "--talk" | "--login-voice" if mode.is_empty() => mode = a,
+            "--set-asr" if mode.is_empty() => {
+                mode = a;
+                let provider = args.next().ok_or("请选择 file 或 doubao")?;
+                if !matches!(provider.as_str(), "file" | "doubao") {
+                    return Err("请选择 file 或 doubao".into());
+                }
+                asr = Some(provider);
+            }
             "--set-voice" if mode.is_empty() => {
                 mode = a;
                 engine = Some(args.next().ok_or("缺少语音模式")?);
@@ -94,7 +100,7 @@ fn run() -> Result<()> {
     if matches!(mode.as_str(), "--pending" | "--approve" | "--deny") {
         return device::reply(&path, &mode, &approval);
     }
-    #[cfg(all(target_os = "linux", not(feature = "legacy")))]
+    #[cfg(target_os = "linux")]
     if matches!(mode.as_str(), "--status" | "--stop" | "--shutdown") {
         println!(
             "{}",
@@ -122,9 +128,16 @@ fn run() -> Result<()> {
     if word.is_some() && mode != "--voice" {
         return Err("--wake 仅可与 --voice 一起使用".into());
     }
+    if let Some(provider) = asr {
+        let mut cfg = app.api("/api/state", &Value::Null)?;
+        cfg["voice"]["asrProvider"] = json!(provider);
+        app.api("/api/settings", &cfg)?;
+        println!("已保存经典模式的语音识别选项 {provider}，当前语音模式未切换");
+        return Ok(());
+    }
     let result = match mode.as_str() {
         "--cli" => cli::run(&app),
-        #[cfg(all(target_os = "linux", not(feature = "legacy")))]
+        #[cfg(target_os = "linux")]
         "--voice" if word.is_none() => service::serve(&path, app.clone(), false, true),
         "--voice" | "--talk" => {
             let ctl = Arc::new(voice::Control::new(true, mode == "--talk"));
@@ -138,11 +151,9 @@ fn run() -> Result<()> {
             };
             voice::run(&app, &ctl, override_word)
         }
-        #[cfg(feature = "legacy")]
-        _ => desktop::run(app.clone(), mode == "--login-voice"),
-        #[cfg(all(not(feature = "legacy"), target_os = "linux"))]
+        #[cfg(target_os = "linux")]
         _ => service::serve(&path, app.clone(), mode == "--login-voice", false),
-        #[cfg(all(not(feature = "legacy"), windows))]
+        #[cfg(windows)]
         _ => {
             println!("{USAGE}");
             Ok(())

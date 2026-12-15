@@ -282,7 +282,9 @@ fn clean(apm: &mut sonora::AudioProcessing, mut mic: Frame, reference: &Frame) -
 }
 impl Audio {
     pub fn open() -> Result<Self> {
-        let mut speaker_gate = crate::speaker::Speaker::configured()?;
+        Self::open_filtered(crate::speaker::Speaker::from_env()?)
+    }
+    pub(crate) fn open_filtered(mut speaker_gate: Option<crate::speaker::Speaker>) -> Result<Self> {
         let mic = device(true)?;
         let speaker = device(false)?;
         let a = mic

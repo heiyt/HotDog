@@ -10,7 +10,7 @@
     <SelfContained>true</SelfContained>
     <Nullable>enable</Nullable>
     <DefineConstants Condition="'$(PreviewBuild)' == 'true'">$(DefineConstants);PREVIEW</DefineConstants>
-    <Version>8.0.1</Version>
+    <Version>8.1.0</Version>
     <ApplicationIcon>../../ui/icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

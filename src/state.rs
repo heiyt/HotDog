@@ -8,7 +8,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod services;
+pub(crate) use services::{Endpoint, ServiceFlags, Services, SERVICE_IDS};
+
 impl Message {
+    // Repair old assistant replies in memory, leaving user messages and
+    // quoted examples intact. Persist only on the next normal save.
+    fn repair_tone(&mut self) {
+        if self.role == "assistant" {
+            if let (text, Some(tone)) = crate::emotion::split_tags(&self.text) {
+                self.text = text.into_owned();
+                self.mood = tone.mood;
+                self.intensity = tone.intensity;
+            }
+        }
+    }
     // Older profiles may contain unlabelled demo replies. Keep them out of model context.
     pub fn is_local_reply(&self) -> bool {
         self.role == "assistant"
@@ -35,89 +49,6 @@ pub fn now() -> u64 {
         .as_millis() as u64
 }
 
-#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Endpoint {
-    pub url: String,
-    pub model: String,
-    pub voice: String,
-    #[serde(skip_serializing)]
-    pub key: String,
-}
-
-impl Endpoint {
-    pub fn check(&self, speech: bool) -> Result<()> {
-        if self.url.is_empty() {
-            return Ok(());
-        }
-        let parsed = url::Url::parse(&self.url).map_err(|_| "请输入完整接口地址")?;
-        let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-        if !(parsed.scheme() == "https" || (parsed.scheme() == "http" && local))
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-        {
-            return Err("接口仅支持 HTTPS 或本机 HTTP，地址里不要放密钥或查询参数".into());
-        }
-        if self.model.trim().is_empty() || (speech && self.voice.trim().is_empty()) {
-            return Err("请填写模型名称，语音合成还需要音色名称".into());
-        }
-        if self.key.chars().any(|c| c.is_control()) {
-            return Err("密钥不能包含控制字符".into());
-        }
-        Ok(())
-    }
-}
-
-// The realtime endpoint is fixed by the transport. Its key never enters
-// serialized UI state. The app saves it only inside the encrypted vault.
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct SeedCredentials {
-    #[serde(skip_serializing)]
-    pub key: String,
-}
-
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
-pub struct Services {
-    pub chat: Endpoint,
-    pub asr: Endpoint,
-    pub tts: Endpoint,
-    pub seeduplex: SeedCredentials,
-}
-
-impl Services {
-    pub fn check(&self) -> Result<()> {
-        if !self.seeduplex.key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("请检查 Seeduplex 密钥，直接粘贴 API Key，不要加 Bearer".into());
-        }
-        self.chat.check(false)?;
-        self.asr.check(false)?;
-        self.tts.check(true)
-    }
-    pub fn merge_keys(&mut self, old: &Self) {
-        self.seeduplex.key = self.seeduplex.key.trim().to_owned();
-        if self.seeduplex.key.is_empty() {
-            self.seeduplex.key.clone_from(&old.seeduplex.key);
-        }
-        for (new, prev) in [
-            (&mut self.chat, &old.chat),
-            (&mut self.asr, &old.asr),
-            (&mut self.tts, &old.tts),
-        ] {
-            new.url = new.url.trim().to_string();
-            if new.url == prev.url && new.key.is_empty() {
-                new.key = prev.key.clone()
-            }
-            if new.url.is_empty() {
-                new.key.clear()
-            }
-        }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default = "legacy_intensity")]
@@ -141,10 +72,21 @@ pub const SEED_VOICES: &[(&str, &str)] = &[
     ("zh_male_taocheng_uranus_bigtts", "小天 · 男声"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AsrProvider {
+    File,
+    Doubao,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VoiceSettings {
     pub engine: String,
+    pub speaker_filter: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub speaker_profile: String,
+    pub asr_provider: AsrProvider,
     pub start_voice: bool,
     pub seed_word: Option<String>,
     pub seed_voice: String,
@@ -158,6 +100,9 @@ impl Default for VoiceSettings {
     fn default() -> Self {
         Self {
             engine: "classic".into(),
+            speaker_filter: false,
+            speaker_profile: String::new(),
+            asr_provider: AsrProvider::File,
             start_voice: false,
             seed_word: None,
             seed_voice: SEED_VOICES[0].0.into(),
@@ -170,7 +115,28 @@ impl Default for VoiceSettings {
     }
 }
 impl VoiceSettings {
+    pub fn uses_doubao_asr(&self) -> bool {
+        self.engine == "classic" && self.asr_provider == AsrProvider::Doubao
+    }
+
+    /// Merge just the fields understood by the caller. Switching ASR must not
+    /// change the selected voice engine, wake word or tuned pause threshold.
+    pub fn updated(&self, patch: &serde_json::Value) -> Result<Self> {
+        let invalid = "请检查语音对话设置";
+        let mut fields = serde_json::to_value(self).map_err(|_| invalid)?;
+        fields
+            .as_object_mut()
+            .ok_or(invalid)?
+            .extend(patch.as_object().ok_or(invalid)?.clone());
+        let mut next: Self = serde_json::from_value(fields).map_err(|_| invalid)?;
+        next.validate()?;
+        Ok(next)
+    }
+
     pub fn validate(&mut self) -> Result<()> {
+        if self.speaker_filter && self.speaker_profile.is_empty() {
+            return Err("请先录入声纹，再开启声纹筛选".into());
+        }
         if self.engine != "seeduplex" {
             self.start_voice = false;
         }
@@ -307,51 +273,22 @@ struct Disk<T> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memory_base: Option<Vec<String>>,
     // Per-service UI overrides. Even an explicitly cleared key overrides a preset.
-    #[serde(default)]
-    local_services: [bool; 4],
+    #[serde(
+        default,
+        deserialize_with = "services::read_flags",
+        serialize_with = "services::write_flags"
+    )]
+    local_services: ServiceFlags,
 }
 pub type Vault = Box<dyn Fn(bool, &[u8]) -> Result<Vec<u8>> + Send + Sync>;
-
-impl Services {
-    fn secrets(&self) -> Vec<(&str, &str)> {
-        let mut keys = Vec::with_capacity(4);
-        for p in [&self.chat, &self.asr, &self.tts] {
-            keys.push((p.url.as_str(), p.key.as_str()));
-        }
-        if !self.seeduplex.key.is_empty() {
-            keys.push(("seeduplex:v1", &self.seeduplex.key));
-        }
-        keys
-    }
-    fn restore(&mut self, bytes: &[u8]) -> Result<()> {
-        let mut values: Vec<(String, String)> =
-            serde_json::from_slice(bytes).map_err(|_| "密钥数据无效")?;
-        // Existing installations have exactly three endpoint/key pairs.
-        if values.len() == 4 && values[3].0 == "seeduplex:v1" {
-            self.seeduplex.key = values.pop().unwrap().1;
-        }
-        if values.len() != 3 {
-            return Err("密钥数据无效".into());
-        }
-        for (ep, (url, key)) in [&mut self.chat, &mut self.asr, &mut self.tts]
-            .into_iter()
-            .zip(values)
-        {
-            if ep.url == url && !url.is_empty() {
-                ep.key = key
-            }
-        }
-        Ok(())
-    }
-}
 
 pub struct Store {
     pub data: Data,
     chats: Vec<SavedChat>,
     pub(crate) memory_base: Option<Vec<String>>,
-    vault: Option<Vault>,
+    pub(super) vault: Option<Vault>,
     sealed_keys: Vec<u8>,
-    local_services: [bool; 4],
+    local_services: ServiceFlags,
     legacy_key: bool,
     desktop: bool,
     pub key_error: bool,
@@ -412,7 +349,7 @@ impl Store {
         let path = dir.join("state.json");
         let Disk {
             mut data,
-            chats,
+            mut chats,
             memory_base,
             sealed_keys,
             local_services,
@@ -424,9 +361,16 @@ impl Store {
                 chats: vec![],
                 memory_base: None,
                 sealed_keys: vec![],
-                local_services: [false; 4],
+                local_services: ServiceFlags::default(),
             }
         };
+        for item in data
+            .messages
+            .iter_mut()
+            .chain(chats.iter_mut().flat_map(|c| &mut c.messages))
+        {
+            item.repair_tone();
+        }
         if data.brand_version == 0 {
             if data.name == "小薇" {
                 data.name = "热狗".into()
@@ -459,6 +403,9 @@ impl Store {
             if !local_services[3] {
                 data.services.seeduplex = defaults.seeduplex
             }
+            if !local_services[4] {
+                data.services.doubao_asr = defaults.doubao_asr
+            }
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         let legacy_key = false;
@@ -480,7 +427,7 @@ impl Store {
                 Err(_) => key_error = true,
             }
         }
-        data.services.check()?;
+        data.services.check(&data.voice)?;
         data.voice.validate()?;
         Ok(Self {
             data,
@@ -586,9 +533,9 @@ impl Store {
     }
 
     pub fn save(&mut self, next: Data) -> Result<()> {
-        self.persist(next, [false; 4])
+        self.persist(next, ServiceFlags::default())
     }
-    pub fn persist(&mut self, next: Data, explicit: [bool; 4]) -> Result<()> {
+    pub fn persist(&mut self, next: Data, explicit: ServiceFlags) -> Result<()> {
         let old = &self.data.services;
         let new = &next.services;
         let edits = [
@@ -596,6 +543,7 @@ impl Store {
             old.asr != new.asr,
             old.tts != new.tts,
             self.legacy_key || old.seeduplex.key != new.seeduplex.key,
+            old.doubao_asr.key != new.doubao_asr.key,
         ];
         let local_services =
             std::array::from_fn(|i| self.local_services[i] || edits[i] || explicit[i]);
@@ -617,6 +565,10 @@ impl Store {
                     if self.desktop && !local_services[i] {
                         *key = ""
                     }
+                }
+                // Do not add a new key slot for an untouched desktop preset.
+                if self.desktop && !local_services[4] {
+                    secrets.truncate(4);
                 }
                 sealed_keys = if secrets.iter().all(|(_, k)| k.is_empty()) {
                     vec![]
@@ -656,6 +608,27 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repair_current_and_archived_replies_but_keep_user_input() {
+        let dir = std::env::temp_dir().join(crate::token());
+        fs::create_dir(&dir).unwrap();
+        let messages = serde_json::json!([
+            {"role":"user","text":"[playful:50]","mood":"","at":42},
+            {"role":"assistant","text":"考考我？[playful:50]","mood":"neutral","at":43}
+        ]);
+        let disk =
+            serde_json::json!({"messages":messages,"chats":[{"id":"old","messages":messages}]});
+        fs::write(dir.join("state.json"), disk.to_string()).unwrap();
+        let store = Store::open(&dir, None).unwrap();
+        for list in [&store.data.messages, &store.chats[0].messages] {
+            assert_eq!(list[0].text, "[playful:50]");
+            assert_eq!(list[1].text, "考考我？");
+            assert_eq!(list[1].mood, "playful");
+            assert_eq!(list[1].intensity, 50);
+        }
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn archive_rename_validates_legacy_titles_and_rolls_back_failed_writes() {
         let dir = std::env::temp_dir().join(crate::token());

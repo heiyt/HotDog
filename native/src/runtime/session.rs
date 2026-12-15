@@ -12,6 +12,24 @@ struct Task {
     ctl: Arc<Control>,
     worker: JoinHandle<Result<()>>,
 }
+
+// Keep compact labels consistent on small displays. Detailed errors remain
+// in phase, where there is room to show them without truncation.
+fn summary(stage: Stage, phase: &str) -> &'static str {
+    match stage {
+        Stage::Waiting => "待唤醒",
+        Stage::Preparing if phase.ends_with("即将返回待唤醒") => "异常",
+        Stage::Preparing | Stage::Requested => "准备中",
+        Stage::Active => match phase {
+            "我在听" => "聆听中",
+            "正在识别" => "识别中",
+            "正在说话" => "正在说话",
+            "正在思考" => "思考中",
+            "正在连接豆包" => "连接中",
+            _ => "异常",
+        },
+    }
+}
 #[derive(Default)]
 pub(super) struct Session {
     task: Option<Task>,
@@ -109,7 +127,8 @@ impl Session {
         let dirty = std::mem::take(&mut self.dirty);
         let Some(task) = &self.task else {
             return json!({"running":false,"active":false,"starting":false,"armed":false,
-                "waiting":false,"phase":self.error,"dirty":dirty,"level":0,"mood":"neutral"});
+                "waiting":false,"phase":self.error,"dirty":dirty,"level":0,"mood":"neutral",
+                "summary":if self.error.is_empty() {"待开始"} else {"启动失败"}});
         };
         let c = &task.ctl;
         let (stage, phase) = c.progress();
@@ -122,9 +141,26 @@ impl Session {
             "waiting":live && stage!=Stage::Active,
             "armed":live && stage==Stage::Waiting,
             "phase":phase,
+            "summary":if live {summary(stage,&phase)} else {"结束中"},
             "dirty":dirty||changed,
             "mood":*c.mood.lock().unwrap(),
             "level":c.level.load(Ordering::Relaxed)
         })
+    }
+}
+
+#[test]
+fn compact_status_tracks_the_live_session() {
+    assert_eq!(summary(Stage::Waiting, "等待唤醒"), "待唤醒");
+    assert_eq!(summary(Stage::Requested, ""), "准备中");
+    for (phase, short) in [
+        ("我在听", "聆听中"),
+        ("正在识别", "识别中"),
+        ("正在思考", "思考中"),
+        ("正在说话", "正在说话"),
+        ("正在连接豆包", "连接中"),
+        ("识别超时", "异常"),
+    ] {
+        assert_eq!(summary(Stage::Active, phase), short);
     }
 }

@@ -26,7 +26,7 @@ fn answer(response: gtk::ResponseType) {
         .response(response);
 }
 fn check_key_removal(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
-    let remove = button(ui.body.upcast_ref(), "移除此密钥").unwrap();
+    let remove = button(ui.body.upcast_ref(), "移除密钥").unwrap();
     let entry = remove.prev_sibling().and_downcast::<Entry>().unwrap();
     let save = button(ui.toolbar.upcast_ref(), "保存设置").unwrap();
     entry.set_text("temporary-draft");
@@ -71,6 +71,53 @@ fn check_key_removal(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
     save.emit_clicked();
     answer(gtk::ResponseType::Cancel);
     assert!(rx.try_recv().is_err());
+}
+fn check_asr_switch(ui: &Ui) {
+    let stack = ui.body.first_child().and_downcast::<gtk::Stack>().unwrap();
+    let page = stack.visible_child().unwrap();
+    let mode = page.first_child().unwrap();
+    let engine = mode
+        .first_child()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .last_child()
+        .and_downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    let duplex = mode.next_sibling().unwrap();
+    let group = duplex.next_sibling().unwrap();
+    assert!(!duplex.is_visible() && group.is_visible());
+    engine.set_active_id(Some("seeduplex"));
+    assert!(duplex.is_visible() && !group.is_visible());
+    engine.set_active_id(Some("classic"));
+    assert!(!duplex.is_visible() && group.is_visible());
+    let asr = group.first_child().unwrap();
+    let selector = asr.first_child().unwrap().next_sibling().unwrap();
+    let provider = selector
+        .last_child()
+        .and_downcast::<gtk::ComboBoxText>()
+        .unwrap();
+    let file = selector.next_sibling().unwrap();
+    let stream = file.next_sibling().unwrap();
+    assert_eq!(provider.active_id().as_deref(), Some("file"));
+    assert!(file.is_visible() && !stream.is_visible());
+    let preset = button(&file, "填入硅基流动识别预设").unwrap();
+    let endpoint = preset
+        .next_sibling()
+        .unwrap()
+        .last_child()
+        .and_downcast::<Entry>()
+        .unwrap();
+    endpoint.set_text("https://example.invalid/custom");
+    provider.set_active_id(Some("doubao"));
+    assert!(!file.is_visible() && stream.is_visible());
+    frame(ui, "classic-streaming");
+    button(&page, "填入硅基流动合成预设")
+        .unwrap()
+        .emit_clicked();
+    provider.set_active_id(Some("file"));
+    assert!(file.is_visible() && !stream.is_visible());
+    assert_eq!(endpoint.text(), "https://example.invalid/custom");
 }
 fn check_cancel(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
     ui.input.set_text("先问一个问题");
@@ -119,24 +166,31 @@ fn check_voice_failure(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
     rx.try_iter().for_each(drop);
     ui.receive(
         "status",
-        Ok(json!({"running":false,"phase":"找不到麦克风"})),
+        Ok(json!({"running":false,"phase":"找不到麦克风","summary":"启动失败"})),
     );
     assert_eq!(ui.headline.text(), "语音暂不可用");
+    assert!(ui.badge.text().ends_with("启动失败"));
     assert!(ui.call.is_sensitive());
     assert!(!ui.mic.is_sensitive());
     ui.call.emit_clicked();
     assert_eq!(rx.try_recv().unwrap(), ("start", json!({"direct":true})));
     ui.receive(
         "start",
-        Ok(json!({"running":true,"waiting":true,"starting":true})),
+        Ok(json!({"running":true,"waiting":true,"starting":true,"summary":"准备中"})),
     );
     assert_eq!(ui.headline.text(), "正在连接");
     ui.receive("status", Err("未连接热狗核心".into()));
     assert!(!ui.call.is_sensitive());
     ui.receive(
         "status",
-        Ok(json!({"running":true,"active":true,"phase":"我在听"})),
+        Ok(json!({"running":true,"active":true,"phase":"我在听","summary":"聆听中"})),
     );
+    assert!(ui.badge.text().ends_with("聆听中"));
+    ui.receive(
+        "status",
+        Ok(json!({"running":true,"active":true,"phase":"正在识别","summary":"识别中"})),
+    );
+    assert!(ui.badge.text().ends_with("识别中"));
     ui.call.emit_clicked();
     assert_eq!(rx.try_recv().unwrap().0, "hangup");
     ui.receive("hangup", Ok(json!({"running":true,"active":true})));
@@ -144,7 +198,7 @@ fn check_voice_failure(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
     assert!(!ui.call.is_sensitive());
     ui.receive(
         "status",
-        Ok(json!({"running":true,"armed":true,"waiting":true})),
+        Ok(json!({"running":true,"armed":true,"waiting":true,"summary":"待唤醒"})),
     );
     assert_eq!(ui.headline.text(), "等待唤醒");
     assert!(ui.call.is_sensitive());
@@ -187,21 +241,56 @@ fn check_rename(ui: &Rc<Ui>, rx: &mpsc::Receiver<Job>) {
         }
     }
 }
+fn resize(ui: &Ui, w: i32, h: i32) {
+    // A compositor can restore the old size of an already mapped window.
+    // Recreate its surface while keeping the same widgets and session.
+    ui.win.set_visible(false);
+    gtk::prelude::WidgetExt::unrealize(&ui.win);
+    ui.win.set_default_size(w, h);
+    ui.win.present();
+}
 fn frame(ui: &Ui, name: &str) {
-    for _ in 0..3 {
+    // Resizes are asynchronous under Wayland, especially in an ARM emulator.
+    // Require two non-empty frames of the requested size, not a fixed sleep.
+    let expected = if name == "wide-chat" {
+        (1120, 660)
+    } else if name == "landscape" {
+        (640, 360)
+    } else if name.starts_with("small") {
+        (320, 480)
+    } else {
+        (360, 640)
+    };
+    let widget = ui.win.child().unwrap();
+    let paintable = gtk::WidgetPaintable::new(Some(&widget));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut ready = false;
+    let (node, w) = loop {
         ui.fit();
         let loop_ = glib::MainLoop::new(None, false);
         let quit = loop_.clone();
-        glib::timeout_add_local_once(Duration::from_millis(120), move || quit.quit());
+        glib::timeout_add_local_once(Duration::from_millis(90), move || quit.quit());
         loop_.run();
-    }
-    let widget = ui.win.child().unwrap();
-    let w = widget.width();
-    let h = widget.height();
-    let snapshot = gtk::Snapshot::new();
-    let paintable = gtk::WidgetPaintable::new(Some(&widget));
-    paintable.snapshot(&snapshot, w as f64, h as f64);
-    let node = snapshot.to_node().expect("empty GTK frame");
+        let (w, h) = (widget.width(), widget.height());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{name}: no stable GTK frame at {expected:?}, last size {w}x{h}"
+        );
+        if (w, h) != expected {
+            ready = false;
+            continue;
+        }
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, w as f64, h as f64);
+        if let Some(node) = snapshot.to_node() {
+            if ready {
+                break (node, w);
+            }
+            ready = true;
+        } else {
+            ready = false;
+        }
+    };
     let image = ui.win.renderer().unwrap().render_texture(&node, None);
     if let Some(dir) = env::var_os("HOTDOG_GTK_PREVIEWS") {
         image
@@ -209,16 +298,7 @@ fn frame(ui: &Ui, name: &str) {
             .unwrap();
     }
     assert!(ui.body.width() <= w, "{name} overflows horizontally");
-    assert!(
-        w <= if name == "landscape" {
-            640
-        } else if name.starts_with("small") {
-            320
-        } else {
-            360
-        },
-        "{name} minimum width is {w}"
-    );
+    assert_eq!((w, widget.height()), expected, "{name} viewport");
 }
 #[test]
 #[ignore = "requires a GTK 4 display (run with --ignored)"]
@@ -236,9 +316,18 @@ fn small_screen_navigation_and_standby() {
         .load(avatar::Frames::decode(&art, || unreachable!()).unwrap())
         .unwrap();
     ui.show(Page::Chat);
+    ui.receive("state", Ok(json!({"name":"热狗","voice":{}})));
+    assert!(ui.badge.text().contains("旧版核心"));
+    ui.notice.set_visible(false);
     ui.receive("state", rt.call("state", &Value::Null));
+    assert!(!ui.badge.text().contains("旧版核心"));
     ui.win.present();
     frame(&ui, "home");
+    ui.receive(
+        "state",
+        Ok(json!({"header":{"chat":"DeepSeek","idle":"待输入","voice":"经典语音"}})),
+    );
+    assert!(ui.badge.label().contains("#169977"));
     let messages = (0..25)
         .map(|i| json!({"role":if i%2==0{"user"}else{"assistant"},"text":format!("第 {i} 条消息")}))
         .collect::<Vec<_>>();
@@ -246,11 +335,18 @@ fn small_screen_navigation_and_standby() {
     frame(&ui, "messages");
     let adj = ui.scroll.vadjustment();
     assert!(adj.upper() > adj.page_size() && adj.value() + adj.page_size() >= adj.upper() - 1.);
+    resize(&ui, 1120, 660);
+    ui.fit();
+    frame(&ui, "wide-chat");
+    assert!(ui.scroll.width() > 1000 && ui.input.width() > 800);
+    resize(&ui, 360, 640);
+    frame(&ui, "messages-restored");
     ui.receive("state", rt.call("state", &Value::Null));
     check_cancel(&ui, &rx);
     ui.show(Page::Voice);
-    ui.receive("status",Ok(json!({"running":true,"active":false,"waiting":true,"armed":true,"phase":"等待唤醒 · 你好热狗"})));
+    ui.receive("status",Ok(json!({"running":true,"active":false,"waiting":true,"armed":true,"phase":"等待唤醒 · 你好热狗","summary":"待唤醒"})));
     assert_eq!(ui.headline.text(), "等待唤醒");
+    assert!(ui.badge.text().ends_with("待唤醒"));
     frame(&ui, "voice");
     check_voice_failure(&ui, &rx);
     ui.show(Page::Settings);
@@ -271,7 +367,7 @@ fn small_screen_navigation_and_standby() {
     frame(&ui, "settings");
     let tabs = ui.toolbar.last_child().unwrap();
     let mut tab = tabs.first_child().unwrap();
-    for title in ["audio", "model", "classic"] {
+    for title in ["audio", "model", "speaker"] {
         tab = tab.next_sibling().unwrap();
         tab.downcast_ref::<gtk::ToggleButton>()
             .unwrap()
@@ -279,6 +375,19 @@ fn small_screen_navigation_and_standby() {
         frame(&ui, title);
         if title == "model" {
             check_key_removal(&ui, &rx)
+        } else if title == "audio" {
+            check_asr_switch(&ui);
+        } else if title == "speaker" {
+            button(ui.body.upcast_ref(), "录入声纹 · 4 秒")
+                .unwrap()
+                .emit_clicked();
+            assert!(rx.try_iter().any(|(route, _)| route == "speaker-enroll"));
+            assert!(!ui.body.is_sensitive());
+            ui.receive("speaker-enroll", Ok(json!({"profile":"test-only"})));
+            let clear = button(ui.body.upcast_ref(), "删除声纹").unwrap();
+            assert!(ui.body.is_sensitive() && clear.is_visible());
+            clear.emit_clicked();
+            assert!(!clear.is_visible());
         }
     }
     ui.navigate(Some(Page::Memory));
@@ -289,7 +398,7 @@ fn small_screen_navigation_and_standby() {
         rt.call("remember", &json!({"text":"我喜欢咖啡，不加糖。"})),
     );
     frame(&ui, "memory");
-    ui.win.set_default_size(320, 480);
+    resize(&ui, 320, 480);
     frame(&ui, "small-memory");
     ui.preview(json!({"current":["应用记忆"],"edited":["文件记忆"]}));
     ui.receive("state", rt.call("state", &Value::Null));
@@ -309,7 +418,7 @@ fn small_screen_navigation_and_standby() {
         &json!([{"id":"example","title":"和热狗聊聊这个周末的出游计划","at":1765000000000u64}]),
     );
     frame(&ui, "small-history");
-    ui.win.set_default_size(360, 640);
+    resize(&ui, 360, 640);
     frame(&ui, "history");
     check_rename(&ui, &rx);
     let delete = ui
@@ -340,7 +449,7 @@ fn small_screen_navigation_and_standby() {
     check_clear(&ui, &rx);
     ui.navigate(Some(Page::Chat));
     ui.receive("state", rt.call("state", &Value::Null));
-    ui.win.set_default_size(320, 480);
+    resize(&ui, 320, 480);
     frame(&ui, "small-chat");
     ui.show(Page::Settings);
     ui.receive("fields", rt.call("fields", &Value::Null));
@@ -354,13 +463,13 @@ fn small_screen_navigation_and_standby() {
     ui.show(Page::Voice);
     ui.receive(
         "status",
-        Ok(json!({"running":true,"armed":true,"waiting":true,"phase":"等待唤醒 · 你好热狗"})),
+        Ok(json!({"running":true,"armed":true,"waiting":true,"phase":"等待唤醒 · 你好热狗","summary":"待唤醒"})),
     );
     frame(&ui, "small-voice");
-    ui.win.set_default_size(640, 360);
+    resize(&ui, 640, 360);
     ui.receive(
         "status",
-        Ok(json!({"running":true,"active":true,"phase":"我在听"})),
+        Ok(json!({"running":true,"active":true,"phase":"我在听","summary":"聆听中"})),
     );
     assert_eq!(ui.headline.text(), "对话中");
     frame(&ui, "landscape");

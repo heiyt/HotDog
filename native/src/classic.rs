@@ -1,9 +1,14 @@
 //! Classic voice keeps capture, recognition and playback on independent clocks.
 //! Only this loop owns the live conversation and can enqueue audio.
+pub(crate) mod doubao;
+mod file;
 mod recognition;
 mod reply;
 mod segment;
+mod stream;
 mod task;
+
+const STREAM_CHUNK: usize = 3200; // 200 ms of mono PCM at 16 kHz
 
 use crate::{
     audio::{self, Frame},
@@ -11,6 +16,7 @@ use crate::{
     voice::Session,
 };
 use hotdog::Result;
+pub(crate) use recognition::validate_asr;
 use recognition::Recognition;
 use reply::Reply;
 use std::{
@@ -53,6 +59,18 @@ impl Detector {
 }
 
 pub fn talk(s: &mut Session, woke: bool) -> Result<()> {
+    let input = Recognition::new(s.app, &s.settings)?;
+    run(s, woke, input)
+}
+
+#[cfg(test)]
+pub(crate) fn talk_test(s: &mut Session, addr: std::net::SocketAddr) -> Result<()> {
+    let mut input = Recognition::new(s.app, &s.settings)?;
+    input.mock_server(addr);
+    run(s, false, input)
+}
+
+fn run(s: &mut Session, woke: bool, mut input: Recognition) -> Result<()> {
     let mut detector = Detector::new(s)?;
     let pause = s.settings["pauseMs"]
         .as_u64()
@@ -60,7 +78,6 @@ pub fn talk(s: &mut Session, woke: bool) -> Result<()> {
         .clamp(500, 3000)
         .div_ceil(20) as usize;
     let interrupt = s.settings["interrupt"] != false;
-    let mut input = Recognition::default();
     let mut reply = if woke { Some(Reply::greet(s)?) } else { None };
     let mut correction = None;
     let mut hangup = false;
@@ -101,7 +118,7 @@ pub fn talk(s: &mut Session, woke: bool) -> Result<()> {
 
         match input.poll(s.app) {
             Ok(Some(text)) => {
-                input = Recognition::default();
+                input.reset_turn();
                 notice = None;
                 match Reply::ask(s.app, text, correction.take()) {
                     Ok(turn) => reply = Some(turn),
@@ -110,7 +127,6 @@ pub fn talk(s: &mut Session, woke: bool) -> Result<()> {
             }
             Ok(None) => {}
             Err(error) => {
-                input.discard_batch();
                 correction = None;
                 notice = Some(error);
             }

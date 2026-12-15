@@ -89,6 +89,14 @@ public sealed partial class MainWindow
         await Click(PageContent,"打开");
         Require(S(state["chatTitle"])==name.Text,"rename survives open");
         await Snapshot("chat");
+        var originalSize=AppWindow.Size;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1512,890));
+        await Task.Delay(350);
+        Require(Timeline.ActualWidth >= Root.ActualWidth-4 && Dock.ActualWidth >= Root.ActualWidth*.88,"wide chat fills window");
+        Require(BubbleWidth>538 && BubbleWidth<Root.ActualWidth,"wide message measure");
+        await Snapshot("chat-wide");
+        AppWindow.Resize(originalSize);
+        await Task.Delay(300);
         await OpenMemory();
         await Task.Delay(220);
         await Snapshot("memory");
@@ -97,15 +105,18 @@ public sealed partial class MainWindow
 
         await Call("save",new Dictionary<string,string>{
             ["services.seeduplex.key"]="NOT-A-REAL-KEY",
+            ["voice.engine"]="seeduplex",
             ["services.chat.model"]="deepseek-chat",
             ["services.chat.url"]="https://example.invalid/chat/completions"
         });
         await Reload();
         Require(BadgeText=="DeepSeek · 待输入","model badge");
+        Require(badgeActivity==Activity.Waiting,"configured chat uses green indicator");
         var service=state["services"]!["chat"]!;
         service["url"]="https://api.deepseek.com/chat/completions";
         TextStatus();
         Require(BadgeText=="DeepSeek · 缺密钥","missing key");
+        Require(badgeActivity==Activity.Idle,"missing key stays gray");
         service["model"]="长模型名也不会让当前的状态被截断";
         request="test-only";
         TextStatus();
@@ -135,6 +146,7 @@ public sealed partial class MainWindow
         await Click(PageActions,"保存设置");
         await Click(previewDialog!,"移除并保存");
         Require(!Yes((await Call("state"))["keyed"]?["seeduplex"]),"remove on save");
+        await CheckAsrSettings();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(396,640));
         await Task.Delay(290);
         await Snapshot("narrow-chat");
@@ -148,9 +160,53 @@ public sealed partial class MainWindow
         await Click(previewDialog!,"删除");
         Require((await Call("state"))["messages"]!.AsArray().Count==0,"clear current chat");
         await OpenSettings();
-        foreach(var page in new[]{"语音","文字模型","经典语音","角色"})await Click(PageTabs,page);
+        foreach(var page in new[]{"语音","文字","声纹"})await Click(PageTabs,page);
+        await Snapshot("speaker");
+        await Click(PageTabs,"语音");
+        await Snapshot("voice-classic");
+        await Click(PageTabs,"角色");
         await Snapshot("narrow");
         HidePanel();
+    }
+    private async Task CheckAsrSettings()
+    {
+        const string url="https://example.invalid/audio/transcriptions";
+        await Call("save",new Dictionary<string,string>{
+            ["services.asr.url"]=url,["services.asr.model"]="test-file",
+            ["voice.engine"]="classic",
+            ["services.asr.key"]="TEST-FILE",["services.doubaoAsr.key"]="TEST-STREAM"
+        });
+        await Reload();
+        // Start with each provider in turn. An abandoned removal must never
+        // affect the saved key or the hidden provider's custom endpoint.
+        foreach(bool startStreaming in new[]{false,true}){
+            await OpenSettings();
+            await Click(PageTabs,"语音");
+            var page=(StackPanel)PageContent.Children[1];
+            var group=page.Children.OfType<StackPanel>().Single();
+            var engine=((StackPanel)((Border)page.Children[0]).Child).Children.OfType<ComboBox>().Single();
+            Require(group.Children.Count==3 && group.Visibility==Visibility.Visible,"ASR, TTS and capture in voice settings");
+            engine.SelectedIndex=1;
+            Require(group.Visibility==Visibility.Collapsed,"real-time mode hides classic controls");
+            engine.SelectedIndex=0;
+            Require(group.Visibility==Visibility.Visible,"classic controls restored");
+            var card=(StackPanel)((Border)group.Children[0]).Child;
+            var selector=card.Children.OfType<ComboBox>().Single();
+            var panes=card.Children.OfType<StackPanel>().ToArray();
+            int active=startStreaming?1:0;
+            Require(selector.SelectedIndex==active && panes[active].Visibility==Visibility.Visible,"saved ASR selection");
+            Require(panes[1-active].Visibility==Visibility.Collapsed,"inactive ASR hidden");
+            await Snapshot(startStreaming?"asr-streaming":"asr-file");
+            await Click(panes[active],"移除密钥");
+            selector.SelectedIndex=1-active;
+            Require(panes[active].Visibility==Visibility.Collapsed && panes[1-active].Visibility==Visibility.Visible,
+                "ASR panels switched");
+            await Click(PageActions,"保存设置");
+            var saved=await Call("state");
+            Require(S(saved["voice"]?["asrProvider"])==(startStreaming?"file":"doubao"),"ASR provider saved");
+            Require(Yes(saved["keyed"]?["asr"]) && Yes(saved["keyed"]?["doubaoAsr"]),"ASR keys preserved");
+            Require(S(saved["services"]?["asr"]?["url"])==url,"ASR endpoint preserved");
+        }
     }
     private async Task CheckVoicePreview()
     {
@@ -160,44 +216,50 @@ public sealed partial class MainWindow
         var original=cfg.DeepClone();
         cfg["engine"]="seeduplex";
         cfg["seedWord"]="你好热狗";
-        void Simulate(bool active,string phase,int level=0,string mood="neutral"){
+        void Simulate(bool active,string phase,string summary,int level=0,string mood="neutral"){
             status=new JsonObject{["running"]=true,["active"]=active,["waiting"]=!active,["armed"]=phase.StartsWith("等待唤醒"),
-                ["phase"]=phase,["mood"]=mood,["level"]=level};
+                ["phase"]=phase,["summary"]=summary,["mood"]=mood,["level"]=level};
             UpdateVoice();
             if(TitleLabel.Text!=(active?"对话中":"等待唤醒") || !ReferenceEquals(texture,Dog.Source))
                 throw new InvalidOperationException("语音状态或底图异常");
         }
         try{
-            Simulate(false,"连接失败 · 即将返回待唤醒");
+            Simulate(false,"连接失败 · 即将返回待唤醒","异常");
             Require(BadgeText=="豆包 · 异常","error while returning to standby");
-            Simulate(false,"正在准备语音");
+            Simulate(false,"正在准备语音","准备中");
             Require(BadgeText=="豆包 · 准备中","preparing badge");
-            Simulate(false,"等待唤醒 · 你好热狗");
+            Simulate(false,"等待唤醒 · 你好热狗","待唤醒");
             await Task.Delay(270);
             await Snapshot("waiting");
             Require(BadgeText=="豆包 · 待唤醒","standby badge");
-            Simulate(true,"我在听");Require(BadgeText=="豆包 · 聆听中","listen badge");
-            Simulate(true,"正在思考");Require(BadgeText=="豆包 · 思考中","think badge");
-            Simulate(true,"正在说话",80);
+            Simulate(true,"我在听","聆听中");Require(BadgeText=="豆包 · 聆听中","listen badge");
+            Simulate(true,"正在思考","思考中");Require(BadgeText=="豆包 · 思考中","think badge");
+            Simulate(true,"正在说话","正在说话",80);
             await Task.Delay(180);
             await Snapshot("speech");
             Require(BadgeText=="豆包 · 正在说话","speaking badge");
             Require(Grin.Opacity==0 && MouthArt.Opacity==1,"double lip");
             cfg["engine"]="classic";
             cfg["wakeWord"]="你好热狗";
-            Simulate(true,"正在识别");
+            Simulate(true,"正在识别","识别中");
             Require(BadgeText=="经典语音 · 识别中","ASR badge");
+            cfg["asrProvider"]="doubao";
+            Simulate(true,"正在识别","识别中");
+            Require(BadgeText=="豆包识别 · 识别中","streaming ASR badge");
+            Simulate(true,"没有识别到语音，请再说一次","异常");
+            Require(BadgeText=="豆包识别 · 异常" && badgeActivity==Activity.Error,"ASR failure badge");
+            cfg["asrProvider"]="file";
             int samples=0;
             var scales=new HashSet<double>();
             void Sample(object? o,object args){samples++;scales.Add(Jaw.ScaleY);}
             CompositionTarget.Rendering+=Sample;
             for(int i=0;i<40;i++){
-                Simulate(true,"正在说话",i%6*18,i<20?"happy":"neutral");
+                Simulate(true,"正在说话","正在说话",i%6*18,i<20?"happy":"neutral");
                 await Task.Delay(40);
             }
             CompositionTarget.Rendering-=Sample;
-            Simulate(false,"正在准备语音");
-            Simulate(false,"等待唤醒 · 你好热狗");
+            Simulate(false,"正在准备语音","准备中");
+            Simulate(false,"等待唤醒 · 你好热狗","待唤醒");
             await Task.Delay(500);
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"animation.txt"),
                 $"frames={samples} jawPositions={scales.Count} resting={Jaw.ScaleY} textureUnchanged={ReferenceEquals(texture,Dog.Source)}");

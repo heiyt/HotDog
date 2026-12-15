@@ -4,6 +4,7 @@ use crate::{
     state::{now, Data},
     Result,
 };
+use std::borrow::Cow;
 pub const COSY: &str = "FunAudioLLM/CosyVoice2-0.5B";
 const WINDOW: u64 = 300_000;
 
@@ -93,26 +94,112 @@ impl Tone {
     }
 }
 
-pub fn unpack(s: &str) -> Result<(String, Tone)> {
-    let s = s.trim();
-    let mut text = s;
-    let mut tone = Tone::new("neutral", 0);
-    if let Some((tag, rest)) = s.strip_prefix('[').and_then(|t| t.split_once(']')) {
-        let (name, level) = tag.split_once(':').unwrap_or((tag, "55"));
-        if robot::expression(name) || name == "sweet" {
-            text = rest.trim();
-            tone = Tone::new(name, level.trim().parse().unwrap_or(55));
+fn tag(raw: &str) -> Option<Tone> {
+    let (name, level) = raw.split_once([':', '：']).unwrap_or((raw, "55"));
+    let name = name.trim().to_ascii_lowercase();
+    if name != "sweet" && !robot::expression(&name) {
+        return None;
+    }
+    let level = level.trim();
+    if !level.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(Tone::new(&name, level.parse().unwrap_or(55)))
+}
+
+const BRACKETS: [(char, char); 3] = [('[', ']'), ('【', '】'), ('［', '］')];
+fn leading(text: &str) -> Option<(&str, Tone)> {
+    let (open, close) = BRACKETS.into_iter().find(|&(c, _)| text.starts_with(c))?;
+    let (raw, rest) = text.strip_prefix(open)?.split_once(close)?;
+    Some((rest.trim_start(), tag(raw)?))
+}
+
+fn trailing(text: &str) -> Option<(&str, Tone)> {
+    let (open, close) = BRACKETS.into_iter().find(|&(_, c)| text.ends_with(c))?;
+    let (rest, raw) = text.strip_suffix(close)?.rsplit_once(open)?;
+    Some((rest.trim_end(), tag(raw)?))
+}
+
+// The first prefix wins if the model repeats a tag at both ends. Preserve
+// quoted examples in the middle of the answer and unrelated square brackets.
+pub(crate) fn split_tags(s: &str) -> (Cow<'_, str>, Option<Tone>) {
+    let mut text = s.trim();
+    let mut tone = None;
+    while let Some((rest, found)) = leading(text) {
+        tone.get_or_insert(found);
+        text = rest;
+    }
+    while let Some((rest, found)) = trailing(text) {
+        tone.get_or_insert(found);
+        text = rest.trim_end();
+    }
+    // A model can insert the tag just before the final punctuation.
+    let body = text.trim_end_matches(['。', '？', '！', '…', '.', '?', '!']);
+    if body.len() < text.len() {
+        let mut plain = body.trim_end();
+        while let Some((rest, found)) = trailing(plain) {
+            tone.get_or_insert(found);
+            plain = rest;
+        }
+        if plain != body.trim_end() {
+            return (Cow::Owned(format!("{plain}{}", &text[body.len()..])), tone);
         }
     }
+    (Cow::Borrowed(text), tone)
+}
+
+// Without a prefix, the voice style may arrive only in the last SSE chunk.
+pub(crate) fn has_prefix(s: &str) -> bool {
+    leading(s.trim_start()).is_some()
+}
+
+pub fn unpack(s: &str) -> Result<(String, Tone)> {
+    let (text, tone) = split_tags(s);
     if text.is_empty() {
         return Err("模型没有返回可显示的文字".into());
     }
-    Ok((text.chars().take(6000).collect(), tone))
+    Ok((
+        if text.len() <= 6000 {
+            text.into_owned()
+        } else {
+            text.chars().take(6000).collect()
+        },
+        tone.unwrap_or_else(|| Tone::new("neutral", 0)),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tags_at_either_edge_are_metadata() {
+        for raw in [
+            "[playful:50]考考我？",
+            "考考我？[playful:50]",
+            "考考我【playful：50】？",
+            "［playful:50］考考我？",
+            " 考考我？\n [Playful： 50] ",
+            "[playful:50] 考考我？ [sad:80][happy]",
+        ] {
+            let (text, tone) = unpack(raw).unwrap();
+            assert_eq!(text, "考考我？");
+            assert_eq!(tone, Tone::new("playful", 50));
+            assert!(!tone.input(COSY, &text, true).contains('['));
+        }
+        assert!(!has_prefix("第一句。第二句。[happy:35]"));
+        assert!(has_prefix(" [sad]第一句。"));
+        assert_eq!(unpack("[end]再见！[happy:30]").unwrap().0, "[end]再见！");
+        for text in [
+            "看[1]",
+            "说明 [happy:50] 的含义",
+            "数组[0]",
+            "未知[custom:35]",
+            "普通文字[playful:abc]",
+        ] {
+            assert_eq!(unpack(text).unwrap().0, text);
+        }
+        assert!(unpack("[happy:70] [playful:20]").is_err());
+    }
     #[test]
     fn legacy_and_new_tags() {
         assert_eq!(

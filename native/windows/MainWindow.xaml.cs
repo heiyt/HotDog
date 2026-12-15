@@ -57,16 +57,27 @@ public sealed partial class MainWindow : Window
     });
     private void Layout(object sender,SizeChangedEventArgs e)
     {
-        if(e.NewSize.Width!=e.PreviousSize.Width)
+        if(e.NewSize.Width!=e.PreviousSize.Width){
+            double inset=Math.Clamp(Math.Round(e.NewSize.Width*.028),16,64);
+            Dock.Margin=new Thickness(inset,8,inset,26);
+            Messages.Padding=new Thickness(inset,28,inset,28);
             foreach(StackPanel line in Messages.Children)
                 if(line.Children[line.Children.Count-1] is Border bubble)bubble.MaxWidth=BubbleWidth;
+        }
         bool narrow=e.NewSize.Width<910;
         Grid.SetRow(Modes,narrow?1:0);
         Modes.Margin=new Thickness(0,narrow?10:0,0,0);
-        ModelBadge.Visibility=e.NewSize.Width<584?Collapsed:Visibility.Visible;
+        bool stacked=e.NewSize.Width<584;
+        Identity.Orientation=stacked?Orientation.Vertical:Orientation.Horizontal;
+        Identity.Spacing=stacked?2:9;
+        foreach(Button action in HeaderActions.Children)
+            action.Padding=stacked?new Thickness(8,9,8,9):new Thickness(14,9,14,9);
+        ModelBadge.Padding=stacked?new Thickness(6,2,6,2):new Thickness(11,5,11,5);
+        Model.MaxWidth=stacked?Math.Clamp(e.NewSize.Width-286,26,70):70;
+        NameLabel.FontSize=stacked?17:19;
         MemoryLabel.Visibility=e.NewSize.Width<470?Collapsed:Visibility.Visible;
         NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-(narrow?502:808),45,150);
-        if(e.NewSize.Width<584)NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-296,45,150);
+        if(stacked)NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-232,45,150);
         Header.Padding=new Thickness(e.NewSize.Width<480?6:22,12,12,12);
         SizeDog();
     }
@@ -89,7 +100,12 @@ public sealed partial class MainWindow : Window
         ScrollToEnd();
         if(Yes(state["keyError"])) Show("原有密钥暂时无法读取，请检查系统账户。");
     }
-    private double BubbleWidth=>Math.Clamp(Root.ActualWidth-126,144,538);
+    private double BubbleWidth {
+        get {
+            var available=Root.ActualWidth-Messages.Padding.Left-Messages.Padding.Right;
+            return Math.Max(144, Math.Min(available-64, Math.Min(available*.78, 960)));
+        }
+    }
     private void Bubble(string text,bool user)
     {
         var line=new StackPanel { Orientation=Orientation.Horizontal,Spacing=9,HorizontalAlignment=user?HorizontalAlignment.Right:HorizontalAlignment.Left };
@@ -145,8 +161,8 @@ public sealed partial class MainWindow : Window
         string title=talking?"对话中":arming?"等待唤醒":"语音对话";
         string subtitle=S(status["phase"]);
         if(Yes(status["armed"]))subtitle=$"说「{WakeWord}」唤醒我";
-        if(subtitle=="")subtitle=arming?"正在准备语音":"点击下方按钮，和我说说话";
-        VoiceStatus(talking,arming);
+        if(subtitle=="")subtitle=arming?"正在准备语音":"点击下方按钮开始对话";
+        VoiceStatus(arming);
         if(TitleLabel.Text!=title)TitleLabel.Text=title;
         if(Subtitle.Text!=subtitle)Subtitle.Text=subtitle;
         if(lastTalking!=talking){

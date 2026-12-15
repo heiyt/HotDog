@@ -20,6 +20,7 @@ fn fields(state: &Value) -> Value {
         ["voice.pauseMs", "停顿时长（500–3000 毫秒）"],
         ["voice.sensitivity", "灵敏度（1–3）"],
         ["voice.interrupt", "允许打断"],
+        ["voice.speakerFilter", "启用声纹筛选"],
         ["expressive", "情绪表达"]
     ]);
     let rows = rows.as_array_mut().unwrap();
@@ -28,6 +29,14 @@ fn fields(state: &Value) -> Value {
         ("asr", "语音识别"),
         ("tts", "语音合成"),
     ] {
+        if k == "asr" {
+            rows.push(json!([
+                "voice.asrProvider",
+                "识别方式",
+                [["file", "普通识别（文件）"], ["doubao", "豆包流式 2.0"]]
+            ]));
+            rows.push(json!(["services.doubaoAsr.key", "豆包流式识别 · API Key"]));
+        }
         for (f, n) in [("url", "接口地址"), ("model", "模型"), ("key", "API Key")] {
             rows.push(json!([
                 format!("services.{k}.{f}"),
@@ -90,10 +99,18 @@ pub fn form(app: &App, changes: Option<&Value>) -> Result<Value> {
                 "services.tts.voice" => Some("FunAudioLLM/CosyVoice2-0.5B:diana"),
                 _ => None,
             };
-            result.push(json!({"id":k,"preset":preset,"label":row[1],"kind":kind,"options":row[2],"value":text,"saved":saved}));
+            let mut item = json!({"id":k,"preset":preset,"label":row[1],"kind":kind,"options":row[2],"value":text,"saved":saved});
+            if k == "voice.speakerFilter" {
+                item["enrolled"] = state["speakerEnrolled"].clone();
+                item["external"] = json!(std::env::var_os("HOTDOG_SPEAKER_WAV").is_some());
+            }
+            result.push(item);
         }
     }
     if let Some(v) = changes {
+        if let Some(update) = v["speakerProfile"].as_str() {
+            state["voice"]["speakerProfile"] = json!(update);
+        }
         crate::wake::validate(crate::voice::word(&state["voice"]))?;
         if state["voice"]["startVoice"] == true
             && state["voice"]["engine"] == "seeduplex"
@@ -106,5 +123,83 @@ pub fn form(app: &App, changes: Option<&Value>) -> Result<Value> {
         app.api("/api/settings", &state)
     } else {
         Ok(json!(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speaker_form_persists_only_a_sealed_profile_and_preserves_it_on_other_edits() {
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let app = App::new(&dir).unwrap();
+        let mut reference = vec![0.; 192];
+        reference[4] = 1.;
+        let profile = app.seal_speaker(&reference).unwrap();
+        form(
+            &app,
+            Some(&json!({"speakerProfile":profile,"voice.speakerFilter":"true"})),
+        )
+        .unwrap();
+        form(&app, Some(&json!({"name":"小狗"}))).unwrap();
+        drop(app);
+        let app = App::new(&dir).unwrap();
+        let fields = form(&app, None).unwrap();
+        let row = fields
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "voice.speakerFilter")
+            .unwrap();
+        assert_eq!(row["enrolled"], true);
+        assert_eq!(row["value"], "true");
+        assert!(!fields.to_string().contains(&profile));
+        assert_eq!(app.speaker_reference().unwrap(), Some(reference));
+        let state = form(
+            &app,
+            Some(&json!({"speakerProfile":"","voice.speakerFilter":"false"})),
+        )
+        .unwrap();
+        assert_eq!(state["speakerEnrolled"], false);
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn asr_fields_switch_without_exposing_or_clearing_other_credentials() {
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let app = App::new(&dir).unwrap();
+        let save = |changes: Value| form(&app, Some(&changes)).unwrap();
+        save(json!({
+            "services.asr.url":"https://example.org/audio/transcriptions",
+            "services.asr.model":"example",
+            "services.asr.key":"test-file"
+        }));
+        save(json!({"voice.asrProvider":"doubao","services.doubaoAsr.key":"test-stream"}));
+        assert_eq!(app.doubao_asr_key().unwrap(), "test-stream");
+        let fields = form(&app, None).unwrap();
+        let row = |id: &str| {
+            fields
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == id)
+                .unwrap()
+        };
+        assert_eq!(row("voice.asrProvider")["kind"], "select");
+        assert_eq!(row("voice.asrProvider")["value"], "doubao");
+        for id in ["services.asr.key", "services.doubaoAsr.key"] {
+            assert_eq!(row(id)["kind"], "secret");
+            assert_eq!(row(id)["saved"], true);
+            assert_eq!(row(id)["value"], "");
+        }
+        assert!(!fields.to_string().contains("test-"));
+        let state = save(json!({"voice.asrProvider":"file", "removeKeys":{"asr":true}}));
+        assert_eq!(state["keyed"]["asr"], false);
+        assert_eq!(state["keyed"]["doubaoAsr"], true);
+        assert_eq!(state["services"]["asr"]["model"], "example");
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

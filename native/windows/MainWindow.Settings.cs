@@ -16,13 +16,14 @@ public sealed partial class MainWindow
     {
         if(request!=null){Show("请等待回复完成或先停止回复。");return;}
         var fields=(await Call("fields")).AsArray();
+        var power=(await Call("ping"))["power"];
         var inputs=new Dictionary<string,Func<string>>();
         var controls=new Dictionary<string,TextBox>();
         var remove=new Dictionary<string,bool>();
-        OpenPanel("设置","热狗 8.0.1  ·  个性与服务","\uE713");
-        var pages=new StackPanel[4];
-        var tabs=new Button[4];
-        var titles=new[]{"角色","语音","文字模型","经典语音"};
+        OpenPanel("设置","热狗 8.1.0  ·  个性与服务","\uE713");
+        var titles=new[]{"角色","语音","文字","声纹"};
+        var pages=new StackPanel[titles.Length];
+        var tabs=new Button[titles.Length];
         void Select(int index)
         {
             for(int i=0;i<pages.Length;i++){
@@ -31,6 +32,12 @@ public sealed partial class MainWindow
                 tabs[i].Background=i==index?Brush(236,233,255):Brush(248,248,252);
             }
             PageScroll.ChangeView(null,0,null,true);
+            PanelStatus(index switch {
+                0 when power!=null => $"{power["currentMa"]} mA   ·   {power["powerMw"]} mW",
+                0 => "形象导入后立即生效。",
+                3 => "声纹修改在保存后生效。",
+                _ => "接口地址不变时，密钥留空可保留原值。"
+            });
         }
         PageTabs.Visibility=Visibility.Visible;
         for(int i=0;i<pages.Length;i++){
@@ -46,29 +53,57 @@ public sealed partial class MainWindow
             PageContent.Children.Add(pages[i]);
         }
         AddSkin(pages[0]);
-        var identity=Card(pages[0],"关于我");
+        var identity=Card(pages[0],"角色信息");
         var engine=Card(pages[1],"对话方式");
         var seed=Card(pages[1],"豆包实时语音");
-        var chat=Card(pages[2],"文字对话");
-        var classic=Card(pages[3],"听说习惯");
-        var asr=Card(pages[3],"语音识别");
-        var tts=Card(pages[3],"语音合成");
-        void Preset(StackPanel parent,bool model)
+        var seedCard=pages[1].Children[pages[1].Children.Count-1];
+        var chat=Card(pages[2],"文字模型");
+        var classicGroup=new StackPanel {Spacing=14};
+        pages[1].Children.Add(classicGroup);
+        var asr=Card(classicGroup,"语音识别");
+        var fileAsr=new StackPanel {Spacing=12};
+        var streamAsr=new StackPanel {Spacing=12};
+        var tts=Card(classicGroup,"语音合成");
+        var classic=Card(classicGroup,"唤醒与收音");
+        void SelectMode(bool duplex){
+            seedCard.Visibility=duplex?Visibility.Visible:Visibility.Collapsed;
+            classicGroup.Visibility=duplex?Visibility.Collapsed:Visibility.Visible;
+        }
+        Func<string?> speakerUpdate=()=>null;
+        void SelectAsr(bool streaming)
         {
-            parent.Children.Add(ActionButton(model?"填入 DeepSeek 预设":"填入硅基流动识别和合成预设",()=>{
+            fileAsr.Visibility=streaming?Visibility.Collapsed:Visibility.Visible;
+            streamAsr.Visibility=streaming?Visibility.Visible:Visibility.Collapsed;
+            if(remove.TryGetValue(streaming?"doubaoAsr":"asr",out bool pending) && pending)
+                PanelStatus(streaming?"保存后移除豆包流式识别密钥。":"保存后移除普通语音识别密钥。");
+            else if(remove.TryGetValue(streaming?"asr":"doubaoAsr",out bool hidden) && hidden)
+                PanelStatus("已切换识别方式，之前选中的密钥不会移除。");
+        }
+        void Preset(StackPanel parent,string service,string title)
+        {
+            parent.Children.Add(ActionButton(title,()=>{
                 foreach(var row in fields){
                     string key=S(row!["id"]);
-                    if(row["preset"]!=null && key.StartsWith("services.chat.")==model)
+                    if(row["preset"]!=null && key.StartsWith($"services.{service}."))
                         controls[key].Text=S(row["preset"]);
                 }
                 PanelStatus("已填入预设，保存后生效。");
                 return Task.CompletedTask;
             }));
         }
-        Preset(chat,true);Preset(asr,false);
+        chat.Children.Add(Caption("文字聊天和经典语音共用这个模型。"));
+        fileAsr.Children.Add(Caption("停顿后上传录音片段，支持 OpenAI 兼容接口。"));
+        streamAsr.Children.Add(Caption("豆包只负责实时转写。请填写流式语音识别 2.0（小时版）的 API Key。"));
+        Preset(chat,"chat","填入 DeepSeek 预设");
+        Preset(fileAsr,"asr","填入硅基流动识别预设");
+        Preset(tts,"tts","填入硅基流动合成预设");
         foreach(var node in fields){
             var f=node!;
             string k=S(f["id"]),title=S(f["label"]),value=S(f["value"]);
+            if(k=="voice.speakerFilter"){
+                speakerUpdate=AddSpeaker(pages[3],f,inputs);
+                continue;
+            }
             int dot=title.IndexOf(" · ",StringComparison.Ordinal);
             if(dot>=0)title=title[(dot+3)..];
             var panel=k switch {
@@ -76,7 +111,9 @@ public sealed partial class MainWindow
                 "voice.engine" or "voice.waitSeconds"=>engine,
                 "services.seeduplex.key" or "voice.seedVoice" or "voice.seedWord" or "voice.startVoice"=>seed,
                 _ when k.StartsWith("services.chat.")=>chat,
-                _ when k.StartsWith("services.asr.")=>asr,
+                "voice.asrProvider"=>asr,
+                "services.doubaoAsr.key"=>streamAsr,
+                _ when k.StartsWith("services.asr.")=>fileAsr,
                 _ when k.StartsWith("services.tts.")=>tts,
                 _=>classic
             };
@@ -118,6 +155,10 @@ public sealed partial class MainWindow
                     if(S(option[0])==value)combo.SelectedIndex=combo.Items.Count-1;
                 }
                 inputs[k]=()=>combo.SelectedItem is ComboBoxItem item?(string)item.Tag:value;
+                if(k=="voice.asrProvider")
+                    combo.SelectionChanged+=(_,_)=>SelectAsr(inputs[k]()=="doubao");
+                if(k=="voice.engine")
+                    combo.SelectionChanged+=(_,_)=>SelectMode(inputs[k]()=="seeduplex");
                 panel.Children.Add(combo);break;
             default:
                 var field=new TextBox{Header=title,Text=value,AcceptsReturn=k=="persona",
@@ -126,25 +167,38 @@ public sealed partial class MainWindow
                 panel.Children.Add(field);break;
             }
         }
+        seed.Children.Insert(1,Caption("豆包负责识别、对话和合成。切回经典模式可单独配置识别和合成。"));
+        SelectMode(inputs["voice.engine"]()=="seeduplex");
+        bool Streaming() => inputs.TryGetValue("voice.asrProvider",out var read) && read()=="doubao";
+        SelectAsr(Streaming());
+        asr.Children.Add(fileAsr);
+        asr.Children.Add(streamAsr);
+        asr.Children.Add(Caption("只保存当前识别方式的修改，另一组配置和密钥保持不变。"));
         Select(0);
-        var power=(await Call("ping"))["power"];
-        PanelStatus(power==null?"接口地址不变时，密钥留空可保留原值。":$"{power["currentMa"]} mA   ·   {power["powerMw"]} mW");
         PageActions.Children.Add(ActionButton("取消",()=>{HidePanel();return Task.CompletedTask;}));
         PageActions.Children.Add(ActionButton("保存设置",async()=>{
             var data=new JsonObject();var keys=new JsonObject();
+            if(speakerUpdate() is string update)data["speakerProfile"]=update;
+            string inactive=Streaming()?"asr":"doubaoAsr";
             bool replaces=false;
             foreach(var pair in inputs){
+                if(pair.Key.StartsWith($"services.{inactive}."))continue;
                 string value=pair.Value();
                 data[pair.Key]=value;
                 replaces|=pair.Key.EndsWith(".key")&&value.Trim()!="";
             }
-            foreach(var pair in remove){keys[pair.Key]=pair.Value;replaces|=pair.Value;}
+            foreach(var pair in remove){
+                if(pair.Key==inactive)continue;
+                keys[pair.Key]=pair.Value;
+                replaces|=pair.Value;
+            }
             data["removeKeys"]=keys;
             var affected=new List<string>();
-            foreach(var (provider,label) in new[]{("chat","文字模型"),("asr","语音识别"),("tts","语音合成"),("seeduplex","豆包")}){
-                if(!remove.TryGetValue(provider,out bool marked))continue;
+            foreach(var (provider,label) in new[]{("chat","文字模型"),("asr","普通语音识别"),("doubaoAsr","豆包流式识别"),
+                                                 ("tts","语音合成"),("seeduplex","豆包实时语音")}){
+                if(provider==inactive || !remove.TryGetValue(provider,out bool marked))continue;
                 var prefix="services."+provider;
-                bool changed=provider!="seeduplex" &&
+                bool changed=controls.ContainsKey(prefix+".url") &&
                     S(data[prefix+".url"]).Trim()!=S(state["services"]?[provider]?["url"]) &&
                     S(data[prefix+".key"]).Trim()=="";
                 if(marked || changed)affected.Add(label);

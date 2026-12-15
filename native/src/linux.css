@@ -12,6 +12,8 @@ window {
     border-bottom: 1px solid #e9e9f4;
 }
 .brand { color: #2b2a48; font-size: 18px; font-weight: bold; margin-left: 3px; }
+.badge { color: #67677b; background: #f5f5fa; border-radius: 14px; padding: 3px 9px; font-size: 12px; }
+.narrow .badge { padding: 2px 5px; font-size: 11px; }
 button, entry {
     background: #fff;
     color: #474968;
@@ -60,7 +62,9 @@ entry:focus-within, .editor:focus-within { border-color: #9e93f1; }
     font-weight: bold;
 }
 .primary:hover { background: #5143bf; color: #fff; border-color: transparent; }
-.call { min-width: 116px; padding: 12px 18px; font-size: 16px; border-radius: 24px; }
+.call { min-width: 116px; padding: 12px 18px; font-size: 16px; border-radius: 24px; background: #6959e5; }
+.call.hangup { background: #de5e76; }
+.call.hangup:hover { background: #c54661; }
 .soft { background: #f0eeff; border-color: #e9e6ff; color: #5c4bb9; }
 .soft:hover { background: #e5e1ff; }
 .danger { color: #b24459; background: #fff1f4; border-color: transparent; }
@@ -105,5 +109,6 @@ checkbutton check { margin-right: 6px; }
 .narrow .body { padding: 8px; }
 .narrow .header { padding: 5px; }
 .narrow .card { padding: 10px; }
-.narrow .card button, .narrow .header button { padding-left: 6px; padding-right: 6px; }
+.narrow .card button { padding-left: 6px; padding-right: 6px; }
+.narrow .header button { padding-left: 3px; padding-right: 3px; }
 .narrow .switch button { padding-left: 10px; padding-right: 10px; }

@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$PublishDir)
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$PSScriptRoot\target" }
-$version='HotDog-8.0.1'
+$version='HotDog-8.1.0'
 $dist=Join-Path (Resolve-Path ..) "dist\$version"
 New-Item -ItemType Directory -Force -Path $dist|Out-Null
 $win=(Resolve-Path -LiteralPath $PublishDir).Path
@@ -19,6 +19,8 @@ $files=[ordered]@{
     'licenses/KWS-LICENSE.txt'='../audio/KWS-LICENSE.txt'
     'licenses/Silero-LICENSE.txt'='../audio/Silero-LICENSE.txt'
     'licenses/SOURCES.txt'='../audio/SOURCES.txt'
+    'licenses/3D-Speaker-LICENSE.txt'='../audio/3D-Speaker-LICENSE.txt'
+    'campplus.onnx'='../audio/campplus.onnx'
 }
 foreach ($f in 'character.json','icon.svg','body.svg') { $files["characters/薄荷猫/$f"]="../characters/薄荷猫/$f" }
 $doc=Get-Content ../docs/硬件与形象.md -Raw -Encoding utf8
@@ -50,7 +52,6 @@ $apk="$dist/$version-android-arm64.apk"
 Copy-Item -LiteralPath "mobile/build/outputs/apk/release/HotDog-release.apk" -Destination $apk
 $windows="$dist/$version-windows-x64.zip"
 $linux="$dist/$version-linux-arm64.tar.gz"
-$extra="$dist/$version-speaker-optional.zip"
 function Write-HotDogZip($Path,$Map) {
     $stream=[IO.File]::Create($Path)
     $archive=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$false,[Text.Encoding]::UTF8)
@@ -81,6 +82,5 @@ try {
         try{$e.DataStream=$inputFile;$tar.WriteEntry($e)}finally{$inputFile.Dispose()}
     }
 } finally {$tar.Dispose();$gzip.Dispose();$stream.Dispose()}
-Write-HotDogZip $extra @{'campplus.onnx'='../audio/campplus.onnx';'3D-Speaker-LICENSE.txt'='../audio/3D-Speaker-LICENSE.txt';'README.md'='README.md'}
-Get-FileHash -LiteralPath $windows,$linux,$apk,$extra|ForEach-Object {"$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"}|Set-Content "$dist/SHA256SUMS.txt" -Encoding utf8NoBOM
+Get-FileHash -LiteralPath $windows,$linux,$apk|ForEach-Object {"$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"}|Set-Content "$dist/SHA256SUMS.txt" -Encoding utf8NoBOM
 Get-ChildItem -LiteralPath $dist|Select-Object Name,Length

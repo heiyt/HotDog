@@ -1,5 +1,12 @@
 package org.animehead.xiaowei
 
+import android.Manifest
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,7 +25,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import org.json.JSONObject
 
-private val tabs = listOf("角色", "语音", "文字模型", "经典语音")
+private val tabs = listOf("角色", "语音", "文字", "声纹")
 private val numbers = setOf("voice.waitSeconds", "voice.pauseMs", "voice.sensitivity")
 
 // Never persist a draft in savedInstanceState. Rust returns only the presence of saved keys.
@@ -28,14 +35,21 @@ private class SettingsDraft(rows: List<JSONObject>) {
         for ((id, field) in fields) put(id, field.getString("value"))
     }
     val removed = mutableStateMapOf<String, Boolean>()
+    var profile by mutableStateOf<String?>(null)
 
-    fun changed() = removed.containsValue(true) || fields.any { (id, field) ->
+    // Keep drafts across provider switches, including pending removals, until Save.
+    val streaming get() = values["voice.asrProvider"] == "doubao"
+    private val inactive get() = if (streaming) "asr" else "doubaoAsr"
+    private val submitted get() = values.filterKeys { !it.startsWith("services.$inactive.") }
+    private val removals get() = removed - inactive
+
+    fun changed() = profile != null || removed.containsValue(true) || fields.any { (id, field) ->
         field.optString("value") != values[id]
     }
 
-    fun preset(chat: Boolean) {
+    fun preset(service: String) {
         for ((id, field) in fields) {
-            if (!field.isNull("preset") && id.startsWith("services.chat.") == chat)
+            if (!field.isNull("preset") && id.startsWith("services.$service."))
                 values[id] = field.getString("preset")
         }
     }
@@ -48,25 +62,32 @@ private class SettingsDraft(rows: List<JSONObject>) {
     fun losingKeys() = fields.mapNotNull { (id, field) ->
         if (!field.optBoolean("saved")) return@mapNotNull null
         val service = id.substringAfter('.').substringBefore('.')
+        if (service == inactive) return@mapNotNull null
         if (removed[service] == true || (urlChanged(service) && values[id].isNullOrBlank())) {
-            field.getString("label").substringBefore(" · ").removeSuffix(" API Key")
+            when (service) {
+                "asr" -> "普通语音识别"
+                "seeduplex" -> "豆包实时语音"
+                else -> field.getString("label").substringBefore(" · ").removeSuffix(" API Key")
+            }
         } else null
     }
 
-    fun replacesVault() = removed.containsValue(true) ||
-        values.any { (id, value) -> id.endsWith(".key") && value.isNotBlank() }
+    fun replacesVault() = removals.containsValue(true) ||
+        submitted.any { (id, value) -> id.endsWith(".key") && value.isNotBlank() }
 
-    fun json() = JSONObject(values.toMap()).apply {
+    fun json() = JSONObject(submitted).apply {
+        profile?.let { put("speakerProfile", it) }
         // Keep any typed replacement in memory for Undo, never submit it for a removed service.
-        for ((service, remove) in removed) if (remove) put("services.$service.key", "")
-        put("removeKeys", JSONObject(removed.toMap()))
+        for ((service, remove) in removals) if (remove) put("services.$service.key", "")
+        put("removeKeys", JSONObject(removals))
     }
 }
 
 @Composable
 internal fun SettingsScreen(
     rows: List<JSONObject>, portrait: Portrait?, busy: Boolean, keyError: Boolean,
-    back: () -> Unit, importSkin: () -> Unit, reset: () -> Unit, save: (JSONObject) -> Unit
+    back: () -> Unit, importSkin: () -> Unit, reset: () -> Unit, save: (JSONObject) -> Unit,
+    enrolling: Boolean, enroll: ((String) -> Unit) -> Unit
 ) {
     val draft = remember(rows) { SettingsDraft(rows) }
     var tab by remember { mutableIntStateOf(0) }
@@ -87,15 +108,14 @@ internal fun SettingsScreen(
                 losingKeys.isNotEmpty() -> removePrompt = losingKeys
                 else -> save(draft.json())
             }
-        }, enabled = !busy) { Text("保存") }
+        }, enabled = !busy) { Text("保存设置") }
     }) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(pale, pill)
-            .horizontalScroll(rememberScrollState()).padding(4.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).background(pale, pill).padding(4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly) {
             tabs.forEachIndexed { index, label ->
                 val active = index == tab
-                Text(label, Modifier.clip(pill).background(if (active) Color.White else Color.Transparent)
-                    .clickable { tab = index }.padding(13.dp, 10.dp),
+                Text(label, Modifier.weight(1f).clip(pill).background(if (active) Color.White else Color.Transparent)
+                    .clickable(enabled = !busy) { tab = index }.padding(vertical = 11.dp), textAlign = TextAlign.Center,
                     color = if (active) violet else grey, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
         }
@@ -123,37 +143,31 @@ internal fun SettingsScreen(
                         }
                     }
                     1 -> {
-                        SettingsCard("通话") {
-                            Fields(draft, "voice.engine", "voice.waitSeconds", "voice.startVoice")
+                        SettingsCard("对话方式") {
+                            Fields(draft, "voice.engine", "voice.waitSeconds")
                         }
-                        if (draft.values["voice.engine"] == "seeduplex") {
-                            SettingsCard("豆包实时语音") {
-                                Fields(draft, "voice.seedVoice", "voice.seedWord", "services.seeduplex.key")
-                            }
+                        if (draft.values["voice.engine"] == "seeduplex") SettingsCard("豆包实时语音") {
+                            Text("豆包负责识别、对话和合成。切回经典模式可单独配置识别和合成。", fontSize = 13.sp, color = grey)
+                            Fields(draft, "services.seeduplex.key", "voice.seedVoice", "voice.seedWord", "voice.startVoice")
                         } else {
+                            RecognitionCard(draft)
+                            SettingsCard("语音合成") {
+                                FilledTonalButton({ draft.preset("tts") }) { Text("填入硅基流动合成预设") }
+                                Fields(draft, "services.tts.url", "services.tts.model", "services.tts.key", "services.tts.voice")
+                            }
                             SettingsCard("唤醒与收音") {
                                 Fields(draft, "voice.wakeWord", "voice.pauseMs", "voice.sensitivity", "voice.interrupt")
-                                Text("请到「经典语音」配置语音识别与合成。", fontSize = 13.sp, color = grey)
                             }
                         }
                     }
                     2 -> {
-                        Text("用于文字聊天和经典语音对话。", color = grey)
-                        FilledTonalButton({ draft.preset(true) }) { Text("填入 DeepSeek 预设") }
-                        SettingsCard("文字对话") {
+                        SettingsCard("文字模型") {
+                            Text("文字聊天和经典语音共用这个模型。", fontSize = 13.sp, color = grey)
+                            FilledTonalButton({ draft.preset("chat") }) { Text("填入 DeepSeek 预设") }
                             Fields(draft, "services.chat.url", "services.chat.model", "services.chat.key")
                         }
                     }
-                    3 -> {
-                        Text("仅在经典模式中使用，识别和合成可分别设置。", color = grey)
-                        FilledTonalButton({ draft.preset(false) }) { Text("填入硅基流动语音预设") }
-                        SettingsCard("语音识别") {
-                            Fields(draft, "services.asr.url", "services.asr.model", "services.asr.key")
-                        }
-                        SettingsCard("语音合成") {
-                            Fields(draft, "services.tts.url", "services.tts.model", "services.tts.voice", "services.tts.key")
-                        }
-                    }
+                    3 -> SpeakerCard(draft, busy, enrolling, enroll)
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -169,6 +183,58 @@ internal fun SettingsScreen(
         "确认替换", { vaultPrompt = false }) {
         vaultPrompt = false
         save(draft.json().put("replaceUnreadableKeys", true))
+    }
+}
+
+@Composable
+private fun SpeakerCard(draft: SettingsDraft, busy: Boolean, enrolling: Boolean, enroll: ((String) -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val id = "voice.speakerFilter"
+    val available = draft.profile?.isNotEmpty() ?: (draft.fields[id]?.optBoolean("enrolled") == true)
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        if (granted) enroll { profile ->
+            draft.profile = profile
+            draft.values[id] = "true"
+        } else Toast.makeText(context, "请允许使用麦克风后再录入", Toast.LENGTH_SHORT).show()
+    }
+    SettingsCard("声纹筛选") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("启用声纹筛选", Modifier.weight(1f))
+            Switch(draft.values[id] == "true", { draft.values[id] = it.toString() }, enabled = available && !busy)
+        }
+        Text(when {
+            enrolling -> "录入中，请连续说话 4 秒…"
+            draft.profile == "" -> "待删除，取消设置可保留原声纹。"
+            draft.profile != null -> "已录入，保存设置后生效。"
+            available -> "已录入，可随时暂停筛选。"
+            else -> "请在安静处录入自己的声音，点按后连续说话 4 秒。"
+        }, color = grey, fontSize = 14.sp)
+        Button({ permission.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.fillMaxWidth(), enabled = !busy) {
+            Text(if (available) "重新录入 · 4 秒" else "录入声纹 · 4 秒")
+        }
+        if (available) TextButton({
+            draft.profile = ""
+            draft.values[id] = "false"
+        }, enabled = !busy) { Text("删除声纹", color = danger) }
+    }
+    SettingsCard("使用说明") {
+        Text("两种语音模式都可用。仅在本机加密保存特征，不保留录音。筛选会增加约 0.7 秒延迟，可能误判，不能用于身份认证。", color = grey, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun RecognitionCard(draft: SettingsDraft) {
+    SettingsCard("语音识别") {
+        Fields(draft, "voice.asrProvider")
+        if (draft.streaming) {
+            Text("豆包只负责实时转写。请填写流式语音识别 2.0（小时版）的 API Key。", fontSize = 13.sp, color = grey)
+            Fields(draft, "services.doubaoAsr.key")
+        } else {
+            Text("停顿后上传录音片段，支持 OpenAI 兼容接口。", fontSize = 13.sp, color = grey)
+            FilledTonalButton({ draft.preset("asr") }) { Text("填入硅基流动识别预设") }
+            Fields(draft, "services.asr.url", "services.asr.model", "services.asr.key")
+        }
+        Text("只保存当前识别方式的修改，另一组配置和密钥保持不变。", fontSize = 13.sp, color = grey)
     }
 }
 

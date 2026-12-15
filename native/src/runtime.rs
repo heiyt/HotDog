@@ -4,23 +4,29 @@ use crate::{avatar, settings};
 use hotdog::{App, Result};
 use serde_json::{json, Value};
 use session::Session;
-use std::sync::{atomic::Ordering, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 pub struct Runtime {
     app: Arc<App>,
     voice: Mutex<Session>,
+    cancel_enroll: AtomicBool,
 }
 impl Runtime {
     pub fn new(app: Arc<App>) -> Self {
         Self {
             app,
             voice: Mutex::default(),
+            cancel_enroll: AtomicBool::new(false),
         }
     }
     pub fn voice_error(&self) -> Option<String> {
         self.voice.lock().ok()?.error()
     }
     pub fn stop(&self) {
+        self.cancel_enroll.store(true, Ordering::Release);
         self.voice.lock().unwrap().stop();
     }
     pub fn shutdown(&self) {
@@ -33,10 +39,32 @@ impl Runtime {
         let _ = self.app.shutdown_actions();
     }
     pub fn call(&self, route: &str, v: &Value) -> Result<Value> {
+        let mut result = self.dispatch(route, v)?;
+        if result.get("services").is_some() && result.get("voice").is_some() {
+            result["header"] = header(&result);
+        }
+        Ok(result)
+    }
+
+    fn dispatch(&self, route: &str, v: &Value) -> Result<Value> {
         if self.app.quit.load(Ordering::Acquire) {
             return Err("服务正在关闭".into());
         }
         match route {
+            "speaker-cancel" => {
+                self.cancel_enroll.store(true, Ordering::Release);
+                Ok(Value::Null)
+            }
+            "speaker-enroll" => {
+                let mut session = self
+                    .voice
+                    .try_lock()
+                    .map_err(|_| "语音设备正忙，请稍后再试")?;
+                self.cancel_enroll.store(false, Ordering::Release);
+                session.release()?;
+                let profile = crate::speaker::enroll(&self.app, &self.cancel_enroll)?;
+                Ok(json!({"profile":profile}))
+            }
             "start" | "stop" | "hangup" | "status" => self
                 .voice
                 .lock()
@@ -119,9 +147,48 @@ impl Runtime {
     }
 }
 
+// Shared labels describe configured services, not network reachability.
+fn header(state: &Value) -> Value {
+    let chat = &state["services"]["chat"];
+    let model = chat["model"].as_str().unwrap_or("").trim();
+    let url = chat["url"].as_str().unwrap_or("");
+    let idle = if model.is_empty() || url.is_empty() {
+        "待配置"
+    } else if url.starts_with("https://api.deepseek.com/") && state["keyed"]["chat"] != true {
+        "缺密钥"
+    } else {
+        "待输入"
+    };
+    let chat = match model {
+        "" => "文字",
+        "deepseek-chat" | "deepseek-flash" => "DeepSeek",
+        name => name,
+    };
+    let voice = if state["voice"]["engine"] == "seeduplex" {
+        "豆包"
+    } else if state["voice"]["asrProvider"] == "doubao" {
+        "豆包识别"
+    } else {
+        "经典语音"
+    };
+    json!({"chat":chat,"idle":idle,"voice":voice})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn header_distinguishes_file_stream_and_duplex() {
+        let mut state = json!({"voice":{},"services":{"chat":{"model":"deepseek-flash","url":"https://api.deepseek.com/chat/completions"}}});
+        assert_eq!(
+            header(&state),
+            json!({"chat":"DeepSeek","idle":"缺密钥","voice":"经典语音"})
+        );
+        state["voice"]["asrProvider"] = json!("doubao");
+        assert_eq!(header(&state)["voice"], "豆包识别");
+        state["voice"]["engine"] = json!("seeduplex");
+        assert_eq!(header(&state)["voice"], "豆包");
+    }
     #[test]
     fn native_cancel_only_succeeds_during_the_matching_request() {
         use std::{thread, time::Duration};

@@ -39,16 +39,18 @@
    <Image x:Name="Logo" Width="40" Height="40">
     <Image.RenderTransform><RotateTransform x:Name="LogoTilt" CenterX="20" CenterY="30"/></Image.RenderTransform>
    </Image>
-   <TextBlock x:Name="NameLabel" Text="热狗" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis"/>
-   <Border x:Name="ModelBadge" Background="#F5F5FA" CornerRadius="14" Padding="11,5" VerticalAlignment="Center">
+   <StackPanel x:Name="Identity" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+   <TextBlock x:Name="NameLabel" Text="热狗" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+   <Border x:Name="ModelBadge" Background="#F5F5FA" CornerRadius="14" Padding="11,5" VerticalAlignment="Center" HorizontalAlignment="Left">
     <StackPanel Orientation="Horizontal" Spacing="6">
      <Ellipse x:Name="Indicator" Width="6" Height="6" Fill="#8A86A2"/>
      <TextBlock x:Name="Model" FontSize="12" Foreground="#67677B" MaxWidth="70" TextTrimming="CharacterEllipsis"/>
      <TextBlock x:Name="ModelPhase" FontSize="12" Foreground="#67677B"/>
     </StackPanel>
    </Border>
+   </StackPanel>
   </StackPanel>
-  <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2">
+  <StackPanel x:Name="HeaderActions" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2">
    <Button Click="History" ToolTipService.ToolTip="历史聊天"><FontIcon Glyph="&#xE81C;" FontSize="17"/></Button>
    <Button Click="NewChat" ToolTipService.ToolTip="新建聊天"><FontIcon Glyph="&#xE710;" FontSize="16"/></Button>
    <Button Click="Memory" ToolTipService.ToolTip="记忆"><StackPanel Orientation="Horizontal" Spacing="7"><FontIcon Glyph="&#xE82D;" FontSize="17"/><TextBlock x:Name="MemoryLabel" Text="记忆"/></StackPanel></Button>
@@ -65,7 +67,7 @@
    </StackPanel>
   </Border>
  </Grid>
- <ScrollViewer Grid.Row="1" x:Name="Timeline" MaxWidth="760" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+ <ScrollViewer Grid.Row="1" x:Name="Timeline" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
   <StackPanel x:Name="Messages" Spacing="18" Padding="24,28"/>
  </ScrollViewer>
  <ScrollViewer x:Name="Hero" Grid.Row="1" VerticalContentAlignment="Center">
@@ -140,7 +142,7 @@
    <TextBlock x:Name="Hint" Visibility="Collapsed" Text="点击开始对话" HorizontalAlignment="Center" Foreground="#77758D" FontSize="13"/>
   </StackPanel>
  </ScrollViewer>
- <Border x:Name="Dock" Grid.Row="3" MaxWidth="748" Margin="22,8,22,26" Padding="12,10" BorderBrush="#E0DFF3" BorderThickness="1" Background="White" CornerRadius="28">
+ <Border x:Name="Dock" Grid.Row="3" Margin="22,8,22,26" Padding="12,10" BorderBrush="#E0DFF3" BorderThickness="1" Background="White" CornerRadius="28">
   <Grid ColumnDefinitions="Auto,*,Auto">
    <Button Click="Voice" ToolTipService.ToolTip="语音对话" Padding="12"><FontIcon Glyph="&#xE720;" FontSize="19"/></Button>
    <TextBox x:Name="Entry" Grid.Column="1" BorderThickness="0" Background="Transparent" MaxLength="3000" PlaceholderText="说点什么吧…" FontSize="16" KeyDown="OnKey" VerticalAlignment="Center">
@@ -164,7 +166,7 @@
     </StackPanel>
     <Button Grid.Column="2" Click="ClosePanel" x:Name="Dismiss" Padding="11" CornerRadius="18" ToolTipService.ToolTip="关闭" AutomationProperties.Name="关闭"><FontIcon Glyph="&#xE711;" FontSize="14"/></Button>
    </Grid>
-   <Grid x:Name="PageTabs" Grid.Row="1" Background="White" Padding="22,0,22,16" ColumnSpacing="6"/>
+   <Grid x:Name="PageTabs" Grid.Row="1" Background="White" Padding="16,0,16,12" ColumnSpacing="4"/>
    <ScrollViewer x:Name="PageScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel x:Name="PageContent" Padding="22,18" Spacing="14"/>
    </ScrollViewer>

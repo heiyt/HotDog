@@ -6,7 +6,70 @@ use crate::{
 use hotdog::Result;
 use rten::Model;
 use rten_tensor::Tensor;
-use std::{collections::VecDeque, path::Path};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+fn load_model() -> Result<Model> {
+    #[cfg(target_os = "android")]
+    let result = Model::load_static_slice(include_bytes!("../../audio/campplus.onnx"));
+    #[cfg(not(target_os = "android"))]
+    let result = {
+        let file = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("campplus.onnx");
+        if !file.is_file() {
+            return Err("请将 campplus.onnx 放在热狗程序旁边".into());
+        }
+        Model::load_file(file)
+    };
+    result.map_err(|_| "无法加载声纹模型，请检查安装包".into())
+}
+
+// Run without a recognizer, network connection or old speaker gate. Drop the
+// microphone before embedding. Only a sealed feature vector leaves Rust.
+pub fn enroll(app: &hotdog::App, cancel: &AtomicBool) -> Result<String> {
+    let stopped = || cancel.load(Ordering::Acquire) || app.quit.load(Ordering::Acquire);
+    if stopped() {
+        return Err("录入已取消".into());
+    }
+    let samples = capture(audio::Audio::open_filtered(None)?, stopped)?;
+    let reference = Speaker::empty(load_model()?).embed(&samples)?;
+    if stopped() {
+        return Err("录入已取消".into());
+    }
+    app.seal_speaker(&reference)
+}
+
+fn capture(mut mic: audio::Audio, stopped: impl Fn() -> bool) -> Result<Vec<i16>> {
+    let mut vad = crate::vad::Vad::new()?;
+    let start = Instant::now();
+    let mut samples = Vec::with_capacity(64_000);
+    let mut voiced = 0;
+    while samples.len() < 64_000 {
+        if stopped() {
+            return Err("录入已取消".into());
+        }
+        if start.elapsed() > Duration::from_secs(7) {
+            return Err("录入超时，请检查麦克风".into());
+        }
+        if let Some(frame) = mic.read()? {
+            if vad.feed(&frame)? > 0.45 {
+                voiced += 1;
+            }
+            samples.extend(frame);
+        } else {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    drop(mic);
+    if voiced < 75 || audio::power(&samples) < 0.003 {
+        return Err("有效语音不足，请靠近麦克风连续说话 4 秒".into());
+    }
+    Ok(samples)
+}
 
 pub struct Speaker {
     model: Model,
@@ -16,16 +79,18 @@ pub struct Speaker {
     allowed: VecDeque<Frame>,
 }
 impl Speaker {
-    pub fn configured() -> Result<Option<Self>> {
+    pub fn configured(app: &hotdog::App) -> Result<Option<Self>> {
+        if let Some(reference) = app.speaker_reference()? {
+            let mut speaker = Self::empty(load_model()?);
+            speaker.reference = reference;
+            return Ok(Some(speaker));
+        }
+        Self::from_env()
+    }
+    pub fn from_env() -> Result<Option<Self>> {
         let Some(file) = std::env::var_os("HOTDOG_SPEAKER_WAV") else {
             return Ok(None);
         };
-        let model = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .with_file_name("campplus.onnx");
-        if !model.is_file() {
-            return Err("已开启声纹筛选，请先将可选的 campplus.onnx 放到程序旁边".into());
-        }
         if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 2_000_000) {
             return Err("声纹样本文件不可读或过大".into());
         }
@@ -33,19 +98,18 @@ impl Speaker {
         if hz != 16000 || !(32000..=128000).contains(&pcm.len()) || audio::power(&pcm) < 0.003 {
             return Err("请提供 2–8 秒、16 kHz 的清晰人声样本".into());
         }
-        Self::new(&model, pcm).map(Some)
+        let mut speaker = Self::empty(load_model()?);
+        speaker.reference = speaker.embed(&pcm)?;
+        Ok(Some(speaker))
     }
-    pub fn new(model: &Path, clip: Vec<i16>) -> Result<Self> {
-        let model = Model::load_file(model).map_err(|e| format!("无法加载声纹模型 · {e}"))?;
-        let mut speaker = Self {
+    fn empty(model: Model) -> Self {
+        Self {
             model,
             bank: Filterbank::new(),
             reference: vec![],
             history: VecDeque::from(vec![[0; 320]; 15]),
             allowed: VecDeque::new(),
-        };
-        speaker.reference = speaker.embed(&clip)?;
-        Ok(speaker)
+        }
     }
     fn embed(&self, samples: &[i16]) -> Result<Vec<f32>> {
         // CAM pools 100 time steps after stride 2. Repeat shorter speech
@@ -115,11 +179,25 @@ impl Speaker {
 mod tests {
     use super::*;
     #[test]
+    fn enrollment_with_simulated_microphone() {
+        let (clip, _) =
+            audio::decode(include_bytes!("../../tests/voice-fixture.wav").to_vec()).unwrap();
+        let mic = |samples| audio::Audio::simulated(samples).0;
+        assert!(capture(mic(vec![]), || true).unwrap_err().contains("取消"));
+        assert!(capture(mic(vec![]), || false).unwrap_err().contains("不足"));
+        let samples = capture(mic(clip.repeat(4)), || false).unwrap();
+        assert_eq!(samples.len(), 64_000);
+        let mut s = Speaker::empty(Model::load_file("../audio/campplus.onnx").unwrap());
+        s.reference = s.embed(&samples).unwrap();
+        assert!(s.matches(&clip).unwrap());
+    }
+    #[test]
     fn compare() {
         let (mut clip, _) =
             audio::decode(include_bytes!("../../tests/voice-fixture.wav").to_vec()).unwrap();
         clip.truncate(16000);
-        let mut s = Speaker::new(Path::new("../audio/campplus.onnx"), clip.clone()).unwrap();
+        let mut s = Speaker::empty(Model::load_file("../audio/campplus.onnx").unwrap());
+        s.reference = s.embed(&clip).unwrap();
         assert!(s.matches(&clip).unwrap());
         assert!(!s.matches(&[0; 16000]).unwrap());
         let mut out = vec![];
