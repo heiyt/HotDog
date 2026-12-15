@@ -108,10 +108,35 @@ fn tag(raw: &str) -> Option<Tone> {
 }
 
 const BRACKETS: [(char, char); 3] = [('[', ']'), ('【', '】'), ('［', '］')];
-fn leading(text: &str) -> Option<(&str, Tone)> {
+fn first_bracket(text: &str) -> Option<(&str, &str)> {
     let (open, close) = BRACKETS.into_iter().find(|&(c, _)| text.starts_with(c))?;
-    let (raw, rest) = text.strip_prefix(open)?.split_once(close)?;
+    text.strip_prefix(open)?.split_once(close)
+}
+
+fn leading(text: &str) -> Option<(&str, Tone)> {
+    let (raw, rest) = first_bracket(text)?;
     Some((rest.trim_start(), tag(raw)?))
+}
+
+// A model may draft a tentative mood before committing to a real tag.
+// Only discard the preamble if the entire pattern matches at the start.
+fn corrected_prefix(text: &str) -> Option<(&str, Tone)> {
+    let selection = match first_bracket(text) {
+        Some((raw, rest)) => {
+            let guess = raw.trim().strip_suffix(['?', '？'])?.trim();
+            if !guess.eq_ignore_ascii_case("happiness") && tag(guess).is_none() {
+                return None;
+            }
+            rest.trim_start()
+        }
+        None => text,
+    };
+    let (cue, rest) = selection.split_once([':', '：'])?;
+    let cue = cue.trim_end();
+    if !cue.eq_ignore_ascii_case("let me pick") && !cue.eq_ignore_ascii_case("let me choose") {
+        return None;
+    }
+    leading(rest.trim_start())
 }
 
 fn trailing(text: &str) -> Option<(&str, Tone)> {
@@ -125,6 +150,10 @@ fn trailing(text: &str) -> Option<(&str, Tone)> {
 pub(crate) fn split_tags(s: &str) -> (Cow<'_, str>, Option<Tone>) {
     let mut text = s.trim();
     let mut tone = None;
+    if let Some((rest, found)) = corrected_prefix(text) {
+        text = rest;
+        tone = Some(found);
+    }
     while let Some((rest, found)) = leading(text) {
         tone.get_or_insert(found);
         text = rest;
@@ -149,6 +178,7 @@ pub(crate) fn split_tags(s: &str) -> (Cow<'_, str>, Option<Tone>) {
 }
 
 // Without a prefix, the voice style may arrive only in the last SSE chunk.
+// Keep this strict: preview_end can cut a tentative "[happiness?]" at '?'.
 pub(crate) fn has_prefix(s: &str) -> bool {
     leading(s.trim_start()).is_some()
 }
@@ -171,6 +201,42 @@ pub fn unpack(s: &str) -> Result<(String, Tone)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mood_selection_stays_out_of_chat_history_and_speech() {
+        let body = "好呀好呀，快去吃饭吧！挑个你最有胃口的，好好吃饱。吃完想聊了再叫我～";
+        for prefix in [
+            "[happiness?] Let me pick: [happy:55]",
+            "【Sad？】\nLET ME CHOOSE： ［happy：55］ ",
+            "Let me pick: [happy:55]",
+        ] {
+            let raw = format!("{prefix}{body}");
+            let (text, tone) = unpack(&raw).unwrap();
+            assert_eq!(text, body);
+            assert_eq!(tone, Tone::new("happy", 55));
+            assert_eq!(split_tags(&raw), (Cow::Borrowed(body), Some(tone.clone())));
+            assert_eq!(tone.input("other", &text, true), body);
+            assert_eq!(tone.input(COSY, &text, true), tone.input(COSY, body, true));
+            for (end, _) in raw.char_indices() {
+                assert!(!has_prefix(&raw[..end]));
+            }
+        }
+        assert!(unpack("[happiness?] Let me pick: [happy:55]").is_err());
+    }
+
+    #[test]
+    fn preserve_ordinary_english_brackets_and_quoted_examples() {
+        for text in [
+            "Let me pick: pizza!",
+            "[happiness?] Let me pick: [unknown:55]嗨",
+            "[happiness?] Let me pick: [happy:5",
+            "[happiness?] Here is an example: [happy:55]嗨",
+            "[1] Let me pick: [happy:55]嗨",
+            "示例：[happiness?] Let me pick: [happy:55]嗨",
+        ] {
+            assert_eq!(split_tags(text), (Cow::Borrowed(text), None));
+        }
+    }
+
     #[test]
     fn tags_at_either_edge_are_metadata() {
         for raw in [
