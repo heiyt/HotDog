@@ -86,8 +86,14 @@ impl Session {
             }
             _ => {}
         }
-        let mut out = self.status();
+        let out = self.status();
         #[cfg(not(target_os = "android"))]
+        let out = Self::with_device_events(out);
+        Ok(out)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn with_device_events(mut out: Value) -> Value {
         if let Some(b) = crate::device::current() {
             if let Some(req) = b.pending() {
                 out["pending"] = json!({"id":req.id,"label":req.label})
@@ -97,7 +103,7 @@ impl Session {
             }
         }
 
-        Ok(out)
+        out
     }
     fn status(&mut self) -> Value {
         let dirty = std::mem::take(&mut self.dirty);

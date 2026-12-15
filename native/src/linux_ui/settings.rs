@@ -8,7 +8,7 @@ type Reader = Box<dyn Fn() -> String>;
 #[derive(Default)]
 struct Draft {
     inputs: Vec<(String, Reader)>,
-    clear: Vec<(String, gtk::CheckButton)>,
+    clear: Vec<(String, gtk::ToggleButton)>,
     chat: Vec<(Entry, String)>,
     speech: Vec<(Entry, String)>,
 }
@@ -94,15 +94,37 @@ impl Draft {
                 }
                 if kind == "secret" && f["saved"] == true {
                     e.set_placeholder_text(Some("已保存，留空保留"));
-                    let remove = gtk::CheckButton::with_label("移除此密钥");
-                    let input = e.clone();
-                    remove.connect_toggled(move |b| input.set_sensitive(!b.is_active()));
+                    let remove = gtk::ToggleButton::with_label("移除此密钥");
+                    remove.add_css_class("danger");
+                    remove.set_halign(Align::Start);
+                    let hint = caption("保存设置后才会移除此密钥。");
+                    hint.set_visible(false);
                     row.append(&remove);
+                    row.append(&hint);
+                    let input = e.clone();
+                    remove.connect_toggled(move |b| {
+                        let pending = b.is_active();
+                        input.set_sensitive(!pending);
+                        b.set_label(if pending {
+                            "撤销移除"
+                        } else {
+                            "移除此密钥"
+                        });
+                        hint.set_visible(pending);
+                    });
                     if let Some(service) = id.split('.').nth(1) {
                         self.clear.push((service.to_string(), remove));
                     }
                 }
-                Box::new(move || e.text().to_string())
+                // Keep the draft locally so undo restores it, but never submit
+                // a replacement secret together with a removal request.
+                Box::new(move || {
+                    if e.is_sensitive() {
+                        e.text().to_string()
+                    } else {
+                        String::new()
+                    }
+                })
             }
         };
         card.append(&row);
@@ -110,6 +132,47 @@ impl Draft {
     }
 }
 impl Ui {
+    // Leaving settings should not silently discard edits or removal requests.
+    pub(super) fn navigate(self: &Rc<Self>, page: Option<Page>) {
+        let go = move |ui: &Rc<Ui>| match page {
+            Some(p) => ui.show(p),
+            None => ui.new_chat(),
+        };
+        if !self.settings_changed() {
+            go(self);
+            return;
+        }
+        self.confirm_discard(go)
+    }
+    pub(super) fn settings_changed(&self) -> bool {
+        self.unsaved
+            .borrow()
+            .as_ref()
+            .is_some_and(|changed| changed())
+    }
+    pub(super) fn confirm_discard(self: &Rc<Self>, go: impl Fn(&Rc<Ui>) + 'static) {
+        let dialog = gtk::MessageDialog::builder()
+            .transient_for(&self.win)
+            .modal(true)
+            .text("放弃尚未保存的设置？")
+            .secondary_text("本次修改和密钥移除操作都不会生效。")
+            .build();
+        dialog.add_button("继续编辑", gtk::ResponseType::Cancel);
+        dialog
+            .add_button("放弃修改", gtk::ResponseType::Accept)
+            .add_css_class("danger");
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(move |d, r| {
+            if r == gtk::ResponseType::Accept {
+                if let Some(u) = weak.upgrade() {
+                    go(&u)
+                }
+            }
+            d.close();
+        });
+        dialog.present()
+    }
     fn import_card(self: &Rc<Self>) -> Panel {
         let skin = group("应用内形象");
         let path = Entry::builder()
@@ -266,8 +329,37 @@ impl Ui {
         }
         self.toolbar.append(&tabs);
         self.body.append(&stack);
+        let draft = Rc::new(draft);
+        let comparison = draft.clone();
+        let initial = draft.collect().0;
+        let original = initial.clone();
+        self.unsaved
+            .replace(Some(Box::new(move || comparison.collect().0 != initial)));
         self.button(&nav, "保存设置", move |u| {
             let (mut data, changed) = draft.collect();
+            // A blank key only keeps a saved secret if the endpoint is unchanged.
+            let lost = draft
+                .clear
+                .iter()
+                .filter_map(|(service, _)| {
+                    let url = format!("services.{service}.url");
+                    let key = format!("services.{service}.key");
+                    let new_url = data[&url].as_str().unwrap_or_default().trim();
+                    let old_url = original[&url].as_str().unwrap_or_default();
+                    let blank = data[&key].as_str().is_none_or(|s| s.trim().is_empty());
+                    if data["removeKeys"][service] != true && (new_url == old_url || !blank) {
+                        return None;
+                    }
+                    Some(match service.as_str() {
+                        "chat" => "文字模型",
+                        "asr" => "语音识别",
+                        "tts" => "语音合成",
+                        "seeduplex" => "豆包",
+                        _ => service,
+                    })
+                })
+                .collect::<Vec<&str>>()
+                .join("、");
             if changed && u.state.borrow()["keyError"] == true {
                 data["replaceUnreadableKeys"] = json!(true);
                 u.confirm(
@@ -277,6 +369,14 @@ impl Ui {
                     "save",
                     data,
                 );
+            } else if !lost.is_empty() {
+                u.confirm(
+                    "移除已保存的密钥？",
+                    &format!("保存后将移除{lost}的密钥。下次使用时需要重新填写。"),
+                    "移除并保存",
+                    "save",
+                    data,
+                )
             } else {
                 u.send("save", data)
             }

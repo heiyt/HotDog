@@ -14,11 +14,12 @@ public sealed partial class MainWindow
 
     private async Task OpenSettings()
     {
+        if(request!=null){Show("请等待回复完成或先停止回复。");return;}
         var fields=(await Call("fields")).AsArray();
         var inputs=new Dictionary<string,Func<string>>();
         var controls=new Dictionary<string,TextBox>();
         var remove=new Dictionary<string,bool>();
-        OpenPanel("设置","热狗 1.0  ·  个性与服务","\uE713");
+        OpenPanel("设置","热狗 8.0  ·  个性与服务","\uE713");
         var pages=new StackPanel[4];
         var tabs=new Button[4];
         var titles=new[]{"角色","语音","文字模型","经典语音"};
@@ -83,17 +84,26 @@ public sealed partial class MainWindow
             case "secret":
                 var password=new PasswordBox{Header=title,CornerRadius=new CornerRadius(10),
                     PlaceholderText=Yes(f["saved"])?"已保存，留空保留":"输入 API Key"};
-                inputs[k]=()=>password.Password;
-                panel.Children.Add(password);
+                var provider=k.Split('.')[1];
+                inputs[k]=()=>password.IsEnabled?password.Password:"";
                 if(Yes(f["saved"])){
-                    var clear=new CheckBox{Content="移除此密钥"};
-                    clear.Click+=(_,_)=>{
-                        remove[k.Split('.')[1]]=clear.IsChecked==true;
-                        password.IsEnabled=clear.IsChecked!=true;
-                        if(!password.IsEnabled)password.Password="";
+                    var button=new Button{Padding=new Thickness(12,9,12,9),CornerRadius=new CornerRadius(11),
+                        VerticalAlignment=VerticalAlignment.Bottom};
+                    void MarkRemoval(bool pending){
+                        remove[provider]=pending;
+                        password.IsEnabled=!pending;
+                        password.PlaceholderText=pending?"保存时移除":"已保存，留空保留";
+                        button.Content=pending?"撤销移除":"移除密钥";
+                        button.Foreground=pending?Accent:Brush(189,55,83);
+                        button.Background=pending?Brush(239,236,255):Brush(255,241,244);
+                    }
+                    MarkRemoval(false);
+                    button.Click+=(_,_)=>{
+                        MarkRemoval(!remove[provider]);
+                        PanelStatus(remove[provider]?"保存设置后移除此密钥，取消可放弃修改。":"已撤销移除。");
                     };
-                    panel.Children.Add(clear);
-                }
+                    panel.Children.Add(Row(password,button));
+                }else panel.Children.Add(password);
                 break;
             case "bool":
                 var box=new ToggleSwitch{IsOn=value=="true",OnContent="",OffContent="",MinWidth=46,Width=54};
@@ -130,6 +140,17 @@ public sealed partial class MainWindow
             }
             foreach(var pair in remove){keys[pair.Key]=pair.Value;replaces|=pair.Value;}
             data["removeKeys"]=keys;
+            var affected=new List<string>();
+            foreach(var (provider,label) in new[]{("chat","文字模型"),("asr","语音识别"),("tts","语音合成"),("seeduplex","豆包")}){
+                if(!remove.TryGetValue(provider,out bool marked))continue;
+                var prefix="services."+provider;
+                bool changed=provider!="seeduplex" &&
+                    S(data[prefix+".url"]).Trim()!=S(state["services"]?[provider]?["url"]) &&
+                    S(data[prefix+".key"]).Trim()=="";
+                if(marked || changed)affected.Add(label);
+            }
+            if(affected.Count!=0 && !await Dialog("确认移除密钥？",
+                Label(string.Join("、",affected)+" 的密钥将被移除。更换接口地址时不会自动转移旧密钥。"),"移除并保存"))return;
             if(Yes(state["keyError"]) && replaces){
                 if(!await Dialog("替换无法读取的密钥？",Label("系统无法解密原记录。继续将替换本机整份密钥记录，未重新填写的旧密钥将丢失。"),"替换"))return;
                 data["replaceUnreadableKeys"]=true;

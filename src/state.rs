@@ -218,6 +218,8 @@ pub struct Data {
     pub name: String,
     pub services: Services,
     pub memories: Vec<String>,
+    #[serde(rename = "chatTitle", skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<String>,
     pub messages: Vec<Message>,
     pub mood: String,
 }
@@ -225,7 +227,7 @@ pub struct Data {
 impl Default for Data {
     fn default() -> Self {
         Self{name:"热狗".into(),persona:"你是温暖、好奇的桌面机器人。用简洁的中文自然交谈，认真倾听，不编造经历，偶尔开个小玩笑。".into(),
-             messages:vec![],memories:vec![],services:Services::default(),mood:"neutral".into(),expressive:true,brand_version:0,voice:VoiceSettings::default()}
+             chat_title:None,messages:vec![],memories:vec![],services:Services::default(),mood:"neutral".into(),expressive:true,brand_version:0,voice:VoiceSettings::default()}
     }
 }
 
@@ -286,8 +288,12 @@ impl Data {
 #[derive(Serialize, Deserialize)]
 struct SavedChat {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     messages: Vec<Message>,
 }
+
+const TITLE_LIMIT: usize = 48;
 
 // Only the disk envelope contains encrypted material. The UI receives Data.
 #[derive(Serialize, Deserialize)]
@@ -491,23 +497,55 @@ impl Store {
         })
     }
     pub fn chat_list(&self) -> serde_json::Value {
-        let items: Vec<_> = self.chats.iter().rev().filter_map(|c| {
-            let last = c.messages.last()?;
-            let first = c.messages.iter().find(|m| m.role=="user").unwrap_or(last);
-            Some(serde_json::json!({"id":c.id,"title":first.text.chars().take(48).collect::<String>(),"at":last.at}))
-        }).collect();
-        serde_json::json!(items)
+        let items = self.chats.iter().rev().filter_map(|chat| {
+            let last = chat.messages.last()?;
+            let title = chat.title.clone().unwrap_or_else(|| {
+                let first = chat
+                    .messages
+                    .iter()
+                    .find(|m| m.role == "user")
+                    .unwrap_or(last);
+                first.text.chars().take(TITLE_LIMIT).collect()
+            });
+            Some(serde_json::json!({"id":chat.id,"title":title,"at":last.at}))
+        });
+        serde_json::Value::Array(items.collect())
+    }
+
+    fn chat_index(&self, id: &str) -> Result<usize> {
+        self.chats
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| "聊天已改变，请重新打开列表".into())
+    }
+
+    pub fn rename_chat(&mut self, id: &str, title: &str) -> Result<()> {
+        let title = title.trim();
+        if title.is_empty()
+            || title.chars().nth(TITLE_LIMIT).is_some()
+            || title
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err("聊天标题需为单行文字，长度为 1 到 48 个字".into());
+        }
+        let index = self.chat_index(id)?;
+        if self.chats[index].title.as_deref() == Some(title) {
+            return Ok(());
+        }
+        let previous = self.chats[index].title.replace(title.to_owned());
+        if let Err(e) = self.save(self.data.clone()) {
+            self.chats[index].title = previous;
+            return Err(e);
+        }
+        Ok(())
     }
 
     // Keep the current chat in messages for old profiles. Save both sides atomically.
     pub fn change_chat(&mut self, id: Option<&str>, delete: bool) -> Result<()> {
         let mut next = self.data.clone();
         let removed = if let Some(id) = id {
-            let i = self
-                .chats
-                .iter()
-                .position(|c| c.id == id)
-                .ok_or("聊天已改变，请重新打开列表")?;
+            let i = self.chat_index(id)?;
             Some((i, self.chats.remove(i)))
         } else {
             if next.messages.is_empty() {
@@ -519,11 +557,13 @@ impl Store {
         if archive {
             self.chats.push(SavedChat {
                 id: crate::token(),
+                title: next.chat_title.take(),
                 messages: std::mem::take(&mut next.messages),
             });
         }
         if !delete {
             if let Some((_, chat)) = &removed {
+                next.chat_title.clone_from(&chat.title);
                 next.messages.clone_from(&chat.messages);
             }
             next.mood = next
@@ -616,6 +656,45 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_rename_validates_legacy_titles_and_rolls_back_failed_writes() {
+        let dir = std::env::temp_dir().join(crate::token());
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("state.json");
+        let legacy = serde_json::json!({"chats":[{"id":"archived","messages":[
+            {"role":"user","text":"旧消息","mood":"","at":42}
+        ]}]});
+        fs::write(&file, legacy.to_string()).unwrap();
+        let mut store = Store::open(&dir, None).unwrap();
+        assert_eq!(store.chat_list()[0]["title"], "旧消息");
+        for title in [
+            "",
+            " \n　",
+            "a\nb",
+            "a\rb",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a\0b",
+            &"猫".repeat(49),
+        ] {
+            assert!(store.rename_chat("archived", title).is_err());
+        }
+        assert!(store.rename_chat("missing", "新名字").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), legacy.to_string());
+        store.rename_chat("archived", " 甲 ").unwrap();
+        let saved = store.chat_list();
+        assert_eq!(saved[0]["title"], "甲");
+        store.path = dir.join("missing").join("state.json");
+        assert!(store.rename_chat("archived", "乙").is_err());
+        assert_eq!(store.chat_list(), saved);
+        drop(store);
+        let store = Store::open(&dir, None).unwrap();
+        assert_eq!(store.chat_list(), saved);
+        assert_eq!(store.chats[0].messages[0].text, "旧消息");
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn provider_file_accepts_utf8_bom_without_persisting_the_key() {
         let dir = std::env::temp_dir().join(crate::token());

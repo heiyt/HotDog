@@ -26,7 +26,6 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.*
 import org.json.*
-import java.util.UUID
 
 internal fun params(vararg pairs: Pair<String, Any>) = JSONObject(pairs.toMap())
 private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
@@ -73,7 +72,8 @@ private val shutdownScope = CoroutineScope(SupervisorJob() + audioIO)
 
 class MainActivity : ComponentActivity() {
     private var voice by mutableStateOf(false)
-    private var wake by mutableStateOf(false)
+    private var wake by mutableIntStateOf(0)
+    private var handledWake = 0
     private var foreground by mutableStateOf(false)
     @Volatile private var epoch = 0L
 
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     private fun handleReminder(intent: Intent) {
         if (intent.component?.className == "$packageName.OpenVoice" &&
             intent.action == Bridge.WAIT && getSharedPreferences(Bridge.CHANNEL, 0).getBoolean("enabled", false)) {
-            wake = true
+            wake++
         }
     }
 
@@ -136,9 +136,7 @@ class MainActivity : ComponentActivity() {
         var data by remember { mutableStateOf(JSONObject()) }
         var screen by remember { mutableStateOf("") }
         var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
-        var request by remember { mutableStateOf("") }
-        var pending by remember { mutableStateOf("") }
-        var input by remember { mutableStateOf("") }
+        val turn = remember { TextTurn() }
         var busy by remember { mutableStateOf(false) }
         var conflict by remember { mutableStateOf(false) }
         var preview by remember { mutableStateOf<JSONObject?>(null) }
@@ -156,7 +154,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun operation(block: suspend () -> Unit) {
-            if (busy || request.isNotEmpty()) return
+            if (busy || turn.busy) return
             busy = true
             job { try { block() } finally { busy = false } }
         }
@@ -177,35 +175,11 @@ class MainActivity : ComponentActivity() {
         fun chatCommand(route: String, args: JSONObject) = operation {
             leaveVoice()
             data = call(route, args) as JSONObject
-            if (route == "chat-delete" || route == "clear") {
+            if (route == "chat-delete" || route == "chat-rename" || route == "clear") {
                 if (screen == "chats") rows = (call("chats") as JSONArray).objects()
             } else {
                 screen = ""
                 rows = emptyList()
-            }
-        }
-        fun sendOrCancel() {
-            if (busy || voice) return
-            val active = request
-            if (active.isNotEmpty()) {
-                job { call("cancel", params("id" to active)) }
-                return
-            }
-            val text = input.trim()
-            if (text.isEmpty()) return
-            val id = UUID.randomUUID().toString()
-            request = id
-            pending = text
-            input = ""
-            job {
-                try {
-                    call("chat", params("text" to text, "id" to id))
-                } catch (e: Exception) {
-                    if (input.isEmpty()) input = text
-                    throw e
-                } finally {
-                    try { refresh() } finally { request = ""; pending = "" }
-                }
             }
         }
         fun control(route: String, now: Boolean = false) {
@@ -213,6 +187,13 @@ class MainActivity : ComponentActivity() {
             job {
                 if (!voice || !foreground || generation != epoch) return@job
                 val result = withContext(audioIO) {
+                    if (route == "start") {
+                        var retries = 0
+                        while (generation == epoch && VoiceState.releasing(exchange("status") as JSONObject)) {
+                            if (++retries > 30) error("麦克风仍在释放，请稍后重试")
+                            delay(60)
+                        }
+                    }
                     if (generation != epoch) null
                     else VoiceState.from(exchange(route, params("direct" to now)) as JSONObject)
                 }
@@ -237,7 +218,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun switch(on: Boolean) {
-            if (on == voice || request.isNotEmpty() || busy) return
+            if (on == voice || turn.busy || busy) return
             if (!on) {
                 leaveVoice()
                 operation { refresh() }
@@ -309,17 +290,17 @@ class MainActivity : ComponentActivity() {
             catch (e: Exception) { notifyUser(e.message ?: "形象读取失败") }
         }
         LaunchedEffect(foreground, wake) {
-            if (!foreground || busy || request.isNotEmpty()) return@LaunchedEffect
+            if (!foreground) return@LaunchedEffect
+            val reminder = wake != handledWake
+            handledWake = wake
+            if (busy || turn.busy) return@LaunchedEffect
             try {
                 conflict = try {
                     (call("memory-sync") as? JSONObject)?.optBoolean("conflict") == true
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { notifyUser(e.message ?: "记忆同步失败"); true }
                 refresh()
-                if (wake) {
-                    wake = false
-                    if (screen.isEmpty() && data.getJSONObject("voice").optBoolean("startVoice")) switch(true)
-                }
+                if (reminder && screen.isEmpty() && data.getJSONObject("voice").optBoolean("startVoice")) switch(true)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { notifyUser(e.message ?: "读取设置失败") }
         }
@@ -343,13 +324,16 @@ class MainActivity : ComponentActivity() {
             when (screen) {
                 "fields" -> SettingsScreen(rows, portrait, busy, data.optBoolean("keyError"), ::back,
                     { importer.launch(arrayOf("*/*")) }, { operation { call("reset"); revision++ } }, ::save)
-                "chats" -> HistoryScreen(messages, rows, busy, ::back, ::chatCommand)
+                "chats" -> HistoryScreen(messages, data.optString("chatTitle"),
+                    (data.opt("chatEpoch") as? Number)?.toLong(), rows, busy, ::back, ::chatCommand)
                 "memory" -> MemoryScreen(notes, busy, conflict, preview, ::back, { preview = null }, ::memory)
-                else -> ChatScreen(data.optString("name", "热狗"), portrait, messages, pending,
-                    voice, status, input, busy || data.length() == 0, ::show,
+                else -> ChatScreen(data.optString("name", "热狗"), portrait, messages, turn.pending,
+                    voice, status, turn.draft, busy || turn.stopping || data.length() == 0, ::show,
                     { chatCommand("chat-new", JSONObject()) }, ::switch,
                     { if (status.active || status.starting) control("hangup") else listen(true) },
-                    { input = it }, ::sendOrCancel)
+                    { turn.draft = it }, { job {
+                        if (!busy && !voice) turn.sendOrCancel(::call, (data.opt("chatEpoch") as? Number)?.toLong()) { data = it }
+                    } })
             }
         }
     }

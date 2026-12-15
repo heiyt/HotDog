@@ -81,7 +81,13 @@ pub fn run() -> Result<()> {
     let win = ui.win.clone();
     let lp = glib::MainLoop::new(None, false);
     let quit = lp.clone();
+    let weak = Rc::downgrade(&ui);
     win.connect_close_request(move |_| {
+        if let Some(u) = weak.upgrade() {
+            if u.defer_close() {
+                return glib::Propagation::Stop;
+            }
+        }
         quit.quit();
         glib::Propagation::Proceed
     });
@@ -100,7 +106,12 @@ pub fn run() -> Result<()> {
                     }
                 }
                 Event::Reply(route, reply) => ui.receive(route, reply),
+                Event::Turn(route, id, reply) => ui.turn(route, &id, reply),
             }
+        }
+        if ui.closing.get() && !ui.busy() {
+            ui.win.close();
+            return glib::ControlFlow::Continue;
         }
         // The frame clock handles animation. Only poll this quickly for audio
         // levels during calls; no thread creation or per-frame images here.
@@ -174,6 +185,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     notice.set_valign(Align::End);
     notice.set_halign(Align::Center);
     notice.set_visible(false);
+    notice.set_can_target(false);
     overlay.add_overlay(&notice);
     root.append(&overlay);
     let dock = panel(Horizontal, 6, "dock");
@@ -210,6 +222,10 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
         call: Button::new(),
         mic: Button::with_label("关闭麦克风"),
         request: RefCell::new(None),
+        pending_page: Cell::new(None),
+        closing: Cell::new(false),
+        unsaved: RefCell::new(None),
+        ending: Cell::new(false),
         polling: Cell::new(false),
         standby: Cell::new(false),
         stops: Cell::new(0),
@@ -217,7 +233,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
         operation: RefCell::new(None),
         notice_ticks: Cell::new(0),
     });
-    ui.button(&header, "＋", |u| u.new_chat())
+    ui.button(&header, "＋", |u| u.navigate(None))
         .set_tooltip_text(Some("新建聊天"));
     for (title, page) in [
         ("历史", Page::History),
@@ -226,7 +242,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     ] {
         ui.button(&header, title, move |u| {
             if u.mode.get() != page {
-                u.show(page)
+                u.navigate(Some(page))
             }
         });
     }
@@ -246,6 +262,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
     ui.call.connect_clicked(move |_| {
         if let Some(u) = weak.upgrade() {
             let active = u.status.borrow()["active"] == true;
+            u.ending.set(active);
             u.standby.set(false);
             u.call.set_sensitive(false);
             u.send(
@@ -272,6 +289,7 @@ fn window(tx: mpsc::Sender<Job>) -> Rc<Ui> {
 type Job = (&'static str, Value);
 enum Event {
     Reply(&'static str, Result<Value>),
+    Turn(&'static str, String, Result<Value>),
     Artwork(Result<avatar::Frames>),
 }
 
@@ -282,17 +300,27 @@ fn worker(dir: PathBuf) -> (mpsc::Sender<Job>, mpsc::Receiver<Event>) {
     let (events, rx) = mpsc::channel();
     thread::spawn(move || {
         for (route, data) in commands {
-            if route == "chat" {
+            if matches!(route, "chat" | "cancel") {
+                let id = data["id"].as_str().unwrap_or_default().to_owned();
+                if route == "cancel" {
+                    let _ = events.send(Event::Turn(route, id, request(&dir, route, data)));
+                    continue;
+                }
                 let (reply, dir) = (events.clone(), dir.clone());
                 thread::spawn(move || {
-                    let _ = reply.send(Event::Reply(route, request(&dir, route, data)));
+                    let _ = reply.send(Event::Turn(route, id, request(&dir, route, data)));
                 });
                 continue;
             }
             let event = if route == "portrait" {
                 Event::Artwork(avatar::Frames::fetch(&dir))
             } else {
-                Event::Reply(route, request(&dir, route, data))
+                let api = if route == "memory-state" {
+                    "state"
+                } else {
+                    route
+                };
+                Event::Reply(route, request(&dir, api, data))
             };
             if events.send(event).is_err() {
                 break;
@@ -346,6 +374,10 @@ struct Ui {
     call: Button,
     mic: Button,
     request: RefCell<Option<(String, String)>>,
+    pending_page: Cell<Option<&'static str>>,
+    closing: Cell<bool>,
+    unsaved: RefCell<Option<Box<dyn Fn() -> bool>>>,
+    ending: Cell<bool>,
     polling: Cell<bool>,
     standby: Cell<bool>,
     stops: Cell<u32>,
@@ -354,14 +386,66 @@ struct Ui {
     notice_ticks: Cell<u32>,
 }
 impl Ui {
+    fn busy(&self) -> bool {
+        self.stops.get() > 0 || self.pending_page.get().is_some()
+    }
+    // Closing an idle window leaves the core running. Never strand an explicit
+    // microphone stop or a pending write behind earlier socket requests.
+    fn defer_close(self: &Rc<Self>) -> bool {
+        if !self.busy() {
+            if self.settings_changed() {
+                self.confirm_discard(|u| {
+                    u.unsaved.take();
+                    u.win.close()
+                });
+                return true;
+            }
+            return false;
+        }
+        self.closing.set(true);
+        self.notify("正在完成操作，完成后会关闭窗口");
+        true
+    }
     fn notify(&self, text: &str) {
         self.notice.set_text(text);
         self.notice.set_visible(true);
         self.notice_ticks.set(125);
     }
     fn send(&self, route: &'static str, data: Value) {
+        if matches!(
+            route,
+            "save"
+                | "chat-open"
+                | "chat-new"
+                | "chat-delete"
+                | "chat-rename"
+                | "clear"
+                | "remember"
+                | "forget"
+                | "memory-edit"
+                | "memory-apply"
+        ) {
+            if self.pending_page.get().is_some() {
+                return;
+            }
+            self.pending_page.set(Some(route));
+            if route == "save" || self.mode.get() == Page::History {
+                self.body.set_sensitive(false)
+            }
+        }
         if self.tx.send((route, data)).is_err() {
+            if route == "stop" {
+                self.stops.set(self.stops.get().saturating_sub(1))
+            }
+            self.closing.set(false);
+            self.finish_page(route);
             self.notify("无法连接核心，请重新打开窗口")
+        }
+    }
+    fn finish_page(&self, route: &str) {
+        if self.pending_page.get() == Some(route) {
+            self.pending_page.set(None);
+            self.body.set_sensitive(true);
         }
     }
     fn poll(&self) {
@@ -379,7 +463,9 @@ impl Ui {
         let weak = Rc::downgrade(self);
         b.connect_clicked(move |_| {
             if let Some(u) = weak.upgrade() {
-                action(&u)
+                if !u.closing.get() && u.pending_page.get().is_none() {
+                    action(&u)
+                }
             }
         });
         parent.append(&b);
@@ -393,7 +479,11 @@ impl Ui {
         self.send("chat-new", Value::Null)
     }
     fn ask(&self) {
+        if self.closing.get() || self.pending_page.get().is_some() {
+            return;
+        }
         if let Some((id, _)) = self.request.borrow().as_ref() {
+            self.send_button.set_sensitive(false);
             self.send("cancel", json!({"id":id}));
             return;
         }
@@ -416,7 +506,46 @@ impl Ui {
         self.bubble(&text, true);
         self.bubble("正在思考…", false);
         self.scroll_end();
-        self.send("chat", json!({"text":text,"id":id}));
+        self.send(
+            "chat",
+            json!({"text":text,"id":id,"chatEpoch":self.state.borrow()["chatEpoch"]}),
+        );
+    }
+    // A cancelled HTTP call may outlive the next turn. Only the matching ID
+    // can release the editor or restore its draft.
+    fn turn(self: &Rc<Self>, route: &str, id: &str, result: Result<Value>) {
+        if self
+            .request
+            .borrow()
+            .as_ref()
+            .is_none_or(|(pending, _)| pending != id)
+        {
+            return;
+        }
+        self.send_button.set_sensitive(true);
+        if route == "cancel" {
+            if let Err(e) = &result {
+                self.notify(e);
+                return;
+            }
+        }
+        if let Some((_, text)) = self.request.take() {
+            if route == "cancel" || result.is_err() {
+                self.input.set_text(&text)
+            }
+        }
+        self.input.set_editable(true);
+        self.send_button.set_label("发送");
+        match result {
+            Ok(v) if route == "chat" => self.receive("state", Ok(v)),
+            other => {
+                self.chat_page();
+                if let Err(e) = other {
+                    self.notify(&e)
+                }
+                self.send("state", Value::Null);
+            }
+        }
     }
     fn bubble(&self, text: &str, user: bool) {
         let b = label(text, if user { "me" } else { "reply" });
@@ -427,11 +556,16 @@ impl Ui {
     }
     fn scroll_end(&self) {
         let adj = self.scroll.vadjustment();
-        let weak = self.body.downgrade();
-        glib::idle_add_local_once(move || {
-            if weak.upgrade().is_some_and(|p| p.has_css_class("messages")) {
-                adj.set_value(adj.upper())
+        let laid_out = Cell::new(false);
+        self.body.add_tick_callback(move |body, _| {
+            if !body.has_css_class("messages") {
+                return glib::ControlFlow::Break;
             }
+            if !laid_out.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            adj.set_value(adj.upper());
+            glib::ControlFlow::Break
         });
     }
     fn clear(&self) {
@@ -445,6 +579,7 @@ impl Ui {
     }
     fn stop_mic(&self) {
         self.standby.set(false);
+        self.ending.set(false);
         self.stops.set(self.stops.get() + 1);
         self.mic.set_sensitive(false);
         self.call.set_sensitive(false);
@@ -454,6 +589,11 @@ impl Ui {
         let (w, h) = (self.scroll.width(), self.scroll.height());
         if h <= 0 {
             return;
+        }
+        if w < 360 {
+            self.win.add_css_class("narrow")
+        } else {
+            self.win.remove_css_class("narrow")
         }
         if h < 360 {
             self.win.add_css_class("compact")
@@ -482,11 +622,19 @@ impl Ui {
     fn pose(&self) {
         let s = self.status.borrow();
         let closing = self.stops.get() != 0;
-        let active = !closing && s["active"] == true;
+        let ending = self.ending.get() && s["active"] == true;
+        self.ending.set(ending);
+        let active = !closing && !ending && s["active"] == true;
         let starting = !closing && s["starting"] == true;
         let running = s["running"] == true;
         let stopping = closing || (running && !active && s["waiting"] != true);
-        let (headline, call) = if active {
+        let offline = s["offline"] == true;
+        let failed = !running && s["phase"].as_str().is_some_and(|t| !t.is_empty());
+        let (headline, call) = if offline {
+            ("未连接核心", "开始对话")
+        } else if ending {
+            ("正在结束对话", "结束对话")
+        } else if active {
             ("对话中", "结束对话")
         } else if starting {
             ("正在连接", "开始对话")
@@ -496,6 +644,8 @@ impl Ui {
             ("等待唤醒", "开始对话")
         } else if running {
             ("正在准备语音", "开始对话")
+        } else if failed {
+            ("语音暂不可用", "重试对话")
         } else {
             ("准备好了", "开始对话")
         };
@@ -506,7 +656,7 @@ impl Ui {
         let hint = phase
             .strip_prefix("等待唤醒 · ")
             .map(|word| format!("试着说「{word}」"));
-        let hint = if stopping || headline == phase {
+        let hint = if stopping || ending || headline == phase {
             "…"
         } else {
             hint.as_deref().unwrap_or(phase)
@@ -520,8 +670,9 @@ impl Ui {
         if self.phase.text() != hint {
             self.phase.set_text(hint)
         }
-        self.call.set_sensitive(!starting && !stopping);
-        self.mic.set_sensitive(running && !stopping);
+        self.call
+            .set_sensitive(!starting && !stopping && !offline && !ending);
+        self.mic.set_sensitive(running && (!stopping || ending));
         self.mic.set_opacity(if running { 1. } else { 0. });
         let mood = match phase {
             _ if !active || phase == "我在听" => "neutral",
@@ -541,6 +692,7 @@ impl Ui {
         if !self.standby.get()
             || self.stops.get() != 0
             || self.status.borrow().is_null()
+            || self.status.borrow()["offline"] == true
             || self.state.borrow().is_null()
         {
             return;
@@ -565,11 +717,16 @@ impl Ui {
         }
     }
     fn show(self: &Rc<Self>, page: Page) {
+        if self.pending_page.get().is_some() {
+            return;
+        }
         if page != Page::Chat && self.request.borrow().is_some() {
             self.notify("请先等回复完成或点停止");
             return;
         }
         let old = self.mode.replace(page);
+        self.unsaved.take();
+        self.notice.set_visible(false);
         if old == Page::Voice && page != Page::Voice {
             self.hero.target("neutral", 0);
             self.stop_mic();
@@ -594,6 +751,10 @@ impl Ui {
                 self.toolbar.append(&tabs);
                 if page == Page::Chat {
                     self.chat_page();
+                    // A CLI or another window may already have read "dirty".
+                    if old != Page::Chat {
+                        self.send("state", Value::Null)
+                    }
                     return;
                 }
                 self.body.set_valign(Align::Center);
@@ -614,7 +775,7 @@ impl Ui {
             }
             Page::History | Page::Memory | Page::Settings => {
                 let nav = panel(Horizontal, 4, "nav");
-                self.button(&nav, "‹  返回", |u| u.show(Page::Chat))
+                self.button(&nav, "‹  返回", |u| u.navigate(Some(Page::Chat)))
                     .add_css_class("quiet");
                 let (title, route) = match page {
                     Page::History => ("聊天记录", "chats"),
@@ -633,6 +794,9 @@ impl Ui {
                         .add_css_class("soft");
                 }
                 self.toolbar.append(&nav);
+                if page == Page::History {
+                    self.send("state", Value::Null)
+                }
                 self.send(route, Value::Null);
             }
         }
@@ -707,33 +871,51 @@ impl Ui {
         dlg.present();
     }
     fn receive(self: &Rc<Self>, route: &str, result: Result<Value>) {
+        if result.is_err() && (route == "stop" || self.pending_page.get() == Some(route)) {
+            self.closing.set(false);
+        }
+        self.finish_page(route);
         if route == "stop" {
             self.stops.set(self.stops.get().saturating_sub(1))
         }
         if route == "status" {
             self.polling.set(false)
         }
-        if route == "chat" {
-            if let Some((_, text)) = self.request.take() {
-                if result.is_err() {
-                    self.input.set_text(&text)
-                }
-            }
-            self.input.set_editable(true);
-            self.send_button.set_label("发送");
-            self.send("state", Value::Null)
-        }
-        let v = match result {
+        let mut v = match result {
             Ok(v) => v,
             Err(error) => {
                 if matches!(route, "start" | "stop" | "hangup" | "status") {
-                    self.status.replace(Value::Null);
+                    self.ending.set(false);
+                    if route == "status" {
+                        self.initial_status.set(false);
+                        self.status.replace(json!({"offline":true,"phase":error}));
+                    } else {
+                        self.status.replace(json!({"phase":error}));
+                        self.poll();
+                    }
                     if self.mode.get() == Page::Voice {
                         self.pose()
                     }
                 }
-                if route == "memory-sync" && self.mode.get() == Page::Memory {
-                    self.memory()
+                if matches!(route, "memory-sync" | "memory-state" | "memory-preview")
+                    && self.mode.get() == Page::Memory
+                {
+                    self.memory();
+                    if route != "memory-state" {
+                        let repair = pages::group("记忆文件未同步");
+                        repair.append(&pages::caption(&error));
+                        self.button(&repair, "重新编辑文件", |u| {
+                            u.send("memory-open", json!({"choice":"resume"}))
+                        })
+                        .add_css_class("soft");
+                        self.body.prepend(&repair);
+                    }
+                }
+                if matches!(route, "clear" | "chat-open" | "chat-delete" | "chat-rename")
+                    && self.mode.get() == Page::History
+                {
+                    self.send("state", Value::Null);
+                    self.send("chats", Value::Null);
                 }
                 self.notify(&error);
                 return;
@@ -761,21 +943,25 @@ impl Ui {
                     self.await_wake();
                 }
             }
-            "state" | "save" | "chat-new" | "chat-open" | "clear" | "chat-delete" | "remember"
-            | "forget" | "memory-edit" | "memory-apply" => {
+            "state" | "memory-state" | "save" | "chat-new" | "chat-open" | "clear"
+            | "chat-delete" | "chat-rename" | "remember" | "forget" | "memory-edit"
+            | "memory-apply" => {
                 self.name.set_text(v["name"].as_str().unwrap_or("热狗"));
+                if v.get("keyError").is_none() {
+                    v["keyError"] = self.state.borrow()["keyError"].clone();
+                }
                 self.state.replace(v);
                 match route {
                     "save" => {
+                        self.show(Page::Chat);
                         self.notify("已保存设置");
-                        self.show(Page::Chat)
                     }
                     "chat-new" | "chat-open" => self.show(Page::Chat),
-                    "chat-delete" | "clear" => {
-                        self.notify(if route == "clear" {
-                            "已清空当前聊天"
-                        } else {
-                            "已删除历史聊天"
+                    "chat-delete" | "chat-rename" | "clear" => {
+                        self.notify(match route {
+                            "clear" => "已清空当前聊天",
+                            "chat-rename" => "已重命名聊天",
+                            _ => "已删除历史聊天",
                         });
                         if self.mode.get() == Page::History {
                             self.send("chats", Value::Null)
@@ -785,7 +971,7 @@ impl Ui {
                     }
                     _ => match self.mode.get() {
                         Page::Chat => self.chat_page(),
-                        Page::Memory => self.memory(),
+                        Page::Memory if route != "state" => self.memory(),
                         Page::Voice => self.await_wake(),
                         _ => (),
                     },
@@ -795,7 +981,7 @@ impl Ui {
                 if v["conflict"] == true {
                     self.send("memory-preview", Value::Null)
                 } else if route == "memory-sync" {
-                    self.send("state", Value::Null)
+                    self.send("memory-state", Value::Null)
                 } else {
                     self.notify("保存文件后点「同步文件」更新记忆")
                 }

@@ -5,7 +5,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=%h/.local/opt/hotdog1/hotdog-core --voice
+ExecStart=%h/.local/opt/hotdog8/hotdog-core --voice
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=8

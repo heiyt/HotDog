@@ -84,10 +84,20 @@ impl Runtime {
                 // Serialize switching with start. Detached network jobs carry the
                 // old chat epoch and cannot commit after this transaction.
                 let mut session = self.voice.lock().map_err(|_| "语音服务异常")?;
+                if route == "clear" {
+                    self.app.check_clear(v)?;
+                }
                 session.release()?;
                 self.app.api(&format!("/api/{route}"), v)
             }
-            "state" | "chat" | "cancel" | "chats" | "chat-delete" | "remember" | "forget"
+            "cancel" => {
+                if self.app.cancel_pending(v)? {
+                    Ok(json!({}))
+                } else {
+                    Err("请求已完成或尚未开始，如仍在等待请再点一次停止".into())
+                }
+            }
+            "state" | "chat" | "chats" | "chat-delete" | "chat-rename" | "remember" | "forget"
             | "memory-edit" | "memory-preview" | "memory-apply" | "memory-sync" | "memory-open"
             | "ping" | "test-chat" | "motion" => self.app.api(&format!("/api/{route}"), v),
             _ => Err("未知操作".into()),
@@ -112,6 +122,49 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_cancel_only_succeeds_during_the_matching_request() {
+        use std::{thread, time::Duration};
+        use tiny_http::{Response, Server};
+
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let rt = Runtime::new(Arc::new(App::new(&dir).unwrap()));
+        let provider = Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/chat", provider.server_addr());
+        rt.call(
+            "save",
+            &json!({"services.chat.url":url,"services.chat.model":"mock"}),
+        )
+        .unwrap();
+        let args = json!({"id":"turn","text":"你好"});
+        assert!(rt.call("cancel", &args).is_err());
+        assert_eq!(rt.app.api("/api/cancel", &args).unwrap(), json!({}));
+        thread::scope(|scope| {
+            let turn = scope.spawn(|| rt.call("chat", &args));
+            let request = provider
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            assert!(rt.call("cancel", &json!({"id":"other"})).is_err());
+            assert_eq!(rt.call("cancel", &args).unwrap(), json!({}));
+            assert!(rt.call("cancel", &args).is_err());
+            request
+                .respond(Response::from_string(
+                    r#"{"choices":[{"message":{"content":"迟到的回复"}}]}"#,
+                ))
+                .unwrap();
+            assert_eq!(turn.join().unwrap().unwrap_err(), "已停止回复");
+        });
+        assert_eq!(
+            rt.call("state", &Value::Null).unwrap()["messages"],
+            json!([])
+        );
+        rt.call("chat", &json!({"id":"done","text":"记住：苹果"}))
+            .unwrap();
+        assert!(rt.call("cancel", &json!({"id":"done"})).is_err());
+        drop(rt);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn startup_reports_standby_even_before_audio_is_ready() {
         let dir = std::env::temp_dir().join(hotdog::token());
@@ -175,6 +228,96 @@ mod tests {
         assert_eq!(st["memories"][0], "喜欢苹果");
         assert_eq!(st["messages"], json!([]));
         assert_eq!(rt.call("chats", &Value::Null).unwrap(), json!([]));
+        drop(rt);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn old_clear_confirmation_preserves_the_new_chat_and_credentials_stay_private() {
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let rt = Runtime::new(Arc::new(App::new(&dir).unwrap()));
+        let saved = rt
+            .call(
+                "save",
+                &json!({"voice.engine":"seeduplex","services.seeduplex.key":"test-only"}),
+            )
+            .unwrap();
+        let previous = rt.call("state", &Value::Null).unwrap();
+        assert_eq!(previous["chatEpoch"], saved["chatEpoch"]);
+        let old_confirmation = json!({"chatEpoch":previous["chatEpoch"]});
+        let new = rt.call("chat-new", &Value::Null).unwrap();
+        assert_ne!(previous["chatEpoch"], new["chatEpoch"]);
+        rt.app.seed_turn("新会话", "继续").unwrap();
+        assert_eq!(
+            rt.call("clear", &old_confirmation).unwrap_err(),
+            "聊天已切换"
+        );
+        let now = rt.call("state", &Value::Null).unwrap();
+        assert_eq!(now["messages"][0]["text"], "新会话");
+        assert_eq!(now["chatEpoch"], new["chatEpoch"]);
+        let cleared = rt
+            .call("clear", &json!({"chatEpoch":now["chatEpoch"]}))
+            .unwrap();
+        assert_eq!(cleared["messages"], json!([]));
+        assert_ne!(now["chatEpoch"], cleared["chatEpoch"]);
+        for view in [saved, previous, new, now, cleared] {
+            assert!(!view.to_string().contains("test-only"));
+        }
+        drop(rt);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn renamed_chat_survives_open_restart_and_rearchive_without_changing_messages() {
+        let dir = std::env::temp_dir().join(hotdog::token());
+        let open = || Runtime::new(Arc::new(App::new(&dir).unwrap()));
+        let rt = open();
+        let original = rt
+            .call(
+                "chat",
+                &json!({"id":"one","text":"记住：喜欢苹果","speak":true}),
+            )
+            .unwrap();
+        rt.call("chat-new", &Value::Null).unwrap();
+        let archived = rt.call("chats", &Value::Null).unwrap()[0].clone();
+        assert_eq!(archived["title"], "记住：喜欢苹果");
+        let epoch = rt.app.chat_epoch();
+        let before = rt.call("state", &Value::Null).unwrap();
+        let title = "🐾".repeat(48);
+        let rename = json!({"id":archived["id"],"title":format!("  {title}　")});
+        let state = rt.call("chat-rename", &rename).unwrap();
+        assert_eq!(rt.app.chat_epoch(), epoch);
+        assert_eq!(state, before);
+        let named = rt.call("chats", &Value::Null).unwrap()[0].clone();
+        assert_eq!(named["id"], archived["id"]);
+        assert_eq!(named["at"], archived["at"]);
+        assert_eq!(named["title"], title);
+        let current = rt.call("chat-open", &archived).unwrap();
+        assert_eq!(current["messages"], original["messages"]);
+        assert_eq!(current["chatTitle"], title);
+        assert!(rt.call("chat-rename", &rename).is_err());
+        drop(rt);
+
+        let rt = open();
+        let empty = rt.call("chat-new", &Value::Null).unwrap();
+        assert!(empty.get("chatTitle").is_none());
+        drop(rt);
+
+        let rt = open();
+        let saved = rt.call("chats", &Value::Null).unwrap()[0].clone();
+        assert_eq!(saved["title"], title);
+        assert_eq!(
+            rt.call("chat-open", &saved).unwrap()["messages"],
+            original["messages"]
+        );
+        let cleared = rt.call("clear", &Value::Null).unwrap();
+        assert!(cleared.get("chatTitle").is_none());
+        assert_eq!(cleared["memories"], original["memories"]);
+        rt.call("chat", &json!({"id":"two","text":"记住：喜欢西瓜"}))
+            .unwrap();
+        rt.call("chat-new", &Value::Null).unwrap();
+        assert_eq!(
+            rt.call("chats", &Value::Null).unwrap()[0]["title"],
+            "记住：喜欢西瓜"
+        );
         drop(rt);
         std::fs::remove_dir_all(dir).unwrap();
     }

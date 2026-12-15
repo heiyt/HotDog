@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$PublishDir)
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$PSScriptRoot\target" }
-$version='HotDog-1.0.0'
+$version='HotDog-8.0.0'
 $dist=Join-Path (Resolve-Path ..) "dist\$version"
 New-Item -ItemType Directory -Force -Path $dist|Out-Null
 $win=(Resolve-Path -LiteralPath $PublishDir).Path
@@ -75,7 +75,7 @@ $gzip=[IO.Compression.GzipStream]::new($stream,[IO.Compression.CompressionLevel]
 $tar=[System.Formats.Tar.TarWriter]::new($gzip)
 try {
     foreach($key in $files.Keys){
-        $e=[System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile,"hotdog1/$key")
+        $e=[System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile,"hotdog8/$key")
         $e.Mode=if($key -in 'hotdog-core','hotdog-ui'){[IO.UnixFileMode]493}else{[IO.UnixFileMode]420}
         $inputFile=[IO.File]::OpenRead((Resolve-Path -LiteralPath $files[$key]).Path)
         try{$e.DataStream=$inputFile;$tar.WriteEntry($e)}finally{$inputFile.Dispose()}

@@ -5,6 +5,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -12,8 +14,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONArray
@@ -61,18 +68,50 @@ internal fun Confirm(title: String, message: String, label: String, close: () ->
     )
 }
 
-private data class Chat(val id: String?, val title: String, val time: Long)
+private data class Chat(val id: String?, val title: String, val time: Long, val epoch: Long? = null)
+
+@Composable
+private fun RenameChat(chat: Chat, busy: Boolean, dismiss: () -> Unit, submit: (String) -> Unit) {
+    val initial = chat.title.lineSequence().joinToString(" ").trim()
+    var value by remember(chat.id) { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val focus = remember { FocusRequester() }
+    val title = value.text.trim()
+    val length = title.codePointCount(0, title.length)
+    val invalid = title.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+    val canSave = !busy && length in 1..48 && !invalid && title != chat.title
+    AlertDialog(
+        onDismissRequest = { if (!busy) dismiss() },
+        title = { Text("重命名聊天") },
+        text = {
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                label = { Text("聊天名称") }, singleLine = true, enabled = !busy,
+                isError = invalid || length !in 1..48,
+                supportingText = { Text(when {
+                    invalid -> "请输入单行名称"
+                    length == 0 -> "聊天名称不能为空"
+                    else -> "$length / 48"
+                }) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (canSave) submit(title) }))
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        },
+        dismissButton = { TextButton(dismiss, enabled = !busy) { Text("取消") } },
+        confirmButton = { TextButton({ submit(title) }, enabled = canSave) { Text("保存") } }
+    )
+}
 
 @Composable
 internal fun HistoryScreen(
-    messages: List<JSONObject>, archives: List<JSONObject>, busy: Boolean,
+    messages: List<JSONObject>, currentTitle: String, epoch: Long?, archives: List<JSONObject>, busy: Boolean,
     back: () -> Unit, change: (String, JSONObject) -> Unit
 ) {
     val date = remember { SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()) }
     var deleting by remember { mutableStateOf<Chat?>(null) }
-    val current = remember(messages) {
+    // A successful mutation refreshes the list. Keep the draft open on failure.
+    var renaming by remember(archives) { mutableStateOf<Chat?>(null) }
+    val current = remember(messages, currentTitle, epoch) {
         val first = messages.firstOrNull { it.optString("role") == "user" } ?: messages.firstOrNull()
-        first?.let { Chat(null, it.optString("text").take(96), messages.last().optLong("at")) }
+        first?.let { Chat(null, currentTitle.ifBlank { it.optString("text").take(96) }, messages.last().optLong("at"), epoch) }
     }
     val saved = remember(archives) {
         archives.map { Chat(it.getString("id"), it.optString("title"), it.optLong("at")) }
@@ -87,8 +126,12 @@ internal fun HistoryScreen(
                 Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(date.format(Date(item.time)), color = grey, fontSize = 13.sp)
             }
-            IconButton({ deleting = item }, enabled = !busy) {
-                Icon(Icons.Default.Delete, if (isCurrent) "清空当前聊天" else "删除聊天", tint = danger)
+            if (!isCurrent) IconButton({ renaming = item }, enabled = !busy) {
+                Icon(Icons.Default.Edit, "重命名聊天", tint = violet)
+            }
+            val canDelete = !busy && (!isCurrent || item.epoch != null)
+            IconButton({ deleting = item }, enabled = canDelete) {
+                Icon(Icons.Default.Delete, if (isCurrent) "清空当前聊天" else "删除聊天", tint = if (canDelete) danger else grey)
             }
         }
     }
@@ -110,13 +153,19 @@ internal fun HistoryScreen(
             }
         }
     }
+    renaming?.let { target ->
+        RenameChat(target, busy, { renaming = null }) { title ->
+            change("chat-rename", params("id" to requireNotNull(target.id), "title" to title))
+        }
+    }
     deleting?.let { target ->
         val id = target.id
         Confirm(if (id == null) "清空当前聊天？" else "删除这段聊天？",
             "「" + target.title.take(42) + "」\n聊天内容将无法恢复，已保存的记忆会保留。",
             if (id == null) "清空" else "删除", { deleting = null }) {
             deleting = null
-            if (id == null) change("clear", JSONObject()) else change("chat-delete", params("id" to id))
+            if (id != null) change("chat-delete", params("id" to id))
+            else target.epoch?.let { change("clear", params("chatEpoch" to it)) }
         }
     }
 }

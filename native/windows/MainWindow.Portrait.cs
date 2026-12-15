@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     private readonly Storyboard idleMotion=new(), dogMotion=new(), logoMotion=new();
     private readonly bool motionEnabled=new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
     private long restStart;
-    private double tilt, lift, glance, raise;
+    private double tilt, lift, glance, raise, sadBlend;
     private bool builtin;
     private string expression="";
 
@@ -69,10 +69,13 @@ public sealed partial class MainWindow
         layer.TranslateY=anchor[1]!.GetValue<double>()-y*scale;
     }
 
-    // Keep the previous portrait visible until both new textures are decoded.
+    // Swap the full portrait only after every layer has been decoded.
+    private readonly Lazy<Task<FaceArt>> features=new(FaceArt.Create);
+
     private async Task LoadPortrait()
     {
         int revision=++skinRevision;
+        var detail=features.Value;
         var parts=await Call("portrait");
         var layers=parts["layers"];
         var body=await Decode(layers?["head"]??parts["png"]!);
@@ -81,10 +84,18 @@ public sealed partial class MainWindow
         var tail=layers==null?null:await Decode(layers["tail"]!);
         var left=layers==null?null:await Decode(layers["leftEar"]!);
         var right=layers==null?null:await Decode(layers["rightEar"]!);
+        var art=await detail;
         if(closed || revision!=skinRevision)return;
         Position(EyeRig,parts["eyes"]!,72,50);
         Position(MouthRig,parts["mouth"]!,22,4);
         builtin=layers!=null;
+        LeftEyeArt.Source=RightEyeArt.Source=art.Eye;
+        LeftBrowArt.Source=art.LeftBrow;
+        RightBrowArt.Source=art.RightBrow;
+        SmileL.Source=SmileR.Source=art.Closed;
+        Grin.Source=builtin?art.DogSmile:art.Smile;
+        MouthArt.Source=builtin?art.DogMouth:art.Mouth;
+        Frown.Source=art.Frown;
         if(animating && motionEnabled){
             if(builtin)dogMotion.Begin();else dogMotion.Stop();
         }
@@ -124,7 +135,7 @@ public sealed partial class MainWindow
     {
         if(!animating)return;
         // Smooth the measured playback level, with a small noise floor.
-        jawTarget=Math.Sqrt(Math.Clamp((level-2)/98.0,0,1));
+        jawTarget=Math.Sqrt(Math.Clamp((level-2)/98.0,0,1))*(builtin?1:.77);
         if(mood=="neutral" && motionEnabled){
             if(restStart==0)restStart=Environment.TickCount64;
             long elapsed=Environment.TickCount64-restStart-4600;
@@ -175,16 +186,21 @@ public sealed partial class MainWindow
         Brows.Y=Step(Brows.Y,raise,83);
         Cue.Opacity=Step(Cue.Opacity,Cue.Text==""?0:1,95);
         Jaw.ScaleX=Step(Jaw.ScaleX,expression=="surprised"?.74:1,60);
-        Frown.Opacity=Step(Frown.Opacity,expression is "sad" or "angry"?1:0,55);
-        Grin.Opacity=1-Frown.Opacity;
-        Jaw.ScaleY=Step(Jaw.ScaleY,jawTarget,jawTarget>Jaw.ScaleY?31:62);
+        sadBlend=Step(sadBlend,expression is "sad" or "angry"?1:0,55);
+        Jaw.ScaleY=Step(Jaw.ScaleY,jawTarget,jawTarget>Jaw.ScaleY?31:55);
+        // Only one lip contour is visible when the mouth opens. Keep the
+        // upper lip anchored even for packs whose chin is close to the mouth.
+        double closedLip=Math.Clamp(1-Jaw.ScaleY*6,0,1);
+        Frown.Opacity=closedLip*sadBlend;
+        Grin.Opacity=closedLip*(1-sadBlend);
+        MouthArt.Opacity=1-closedLip;
         BrowL.Angle=Step(BrowL.Angle,browTarget,60);
         BrowR.Angle=-BrowL.Angle;
         LeftEye.ScaleY=Step(LeftEye.ScaleY,leftTarget,41);
         RightEye.ScaleY=Step(RightEye.ScaleY,rightTarget,41);
         SmileL.Opacity=Math.Clamp(1-LeftEye.ScaleY*6,0,1);
         SmileR.Opacity=Math.Clamp(1-RightEye.ScaleY*6,0,1);
-        if(Frown.Opacity==(expression is "sad" or "angry"?1:0) &&
+        if(sadBlend==(expression is "sad" or "angry"?1:0) &&
            Pose.Rotation==tilt && Pose.TranslateY==lift-jawTarget*2 && Gaze.TranslateY==glance &&
            Brows.Y==raise && Cue.Opacity==(Cue.Text==""?0:1) && Jaw.ScaleX==(expression=="surprised"?.74:1) &&
            Jaw.ScaleY==jawTarget && LeftEye.ScaleY==leftTarget &&

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Windows.System;
@@ -108,19 +109,21 @@ public sealed partial class MainWindow
         bool sync=memoryPage;
         HidePanel();
         if(sync){
-            if(Yes((await Call("memory-sync"))["conflict"]))Show("记忆文件已更改，请重新打开记忆核对。");
-            await Reload();
+            try{
+                if(Yes((await Call("memory-sync"))["conflict"]))Show("记忆文件已更改，请重新打开记忆核对。");
+            }finally{await Reload();}
         }
     }
 
     private void NewChat(object sender,RoutedEventArgs e)=>Run(()=>Change(()=>SelectChat("chat-new")));
     private void History(object sender,RoutedEventArgs e)=>Run(()=>Change(OpenHistory));
-    private async Task SelectChat(string route,string? id=null)
+    private async Task SelectChat(string route,string? id=null,JsonNode? chatEpoch=null)
     {
         if(request!=null){Show("请先停止当前回复。");return;}
-        if(route=="chat-new" && Talking && !await Dialog("新建聊天？",Label("这会结束当前语音对话，已有消息会保留在历史中。"),"新建"))return;
+        if(route!="clear" && Talking &&
+            !await Dialog(route=="chat-new"?"新建聊天？":"切换聊天？",Label("这会结束当前语音对话，已有消息会保留在历史中。"),"继续"))return;
         ++voiceEpoch;
-        await Call(route,new{id});
+        await Call(route,new{id,chatEpoch});
         if(SheetOpen)HidePanel();
         voice=false;stopping=false;status=new JsonObject();
         SetPollRate();
@@ -130,12 +133,12 @@ public sealed partial class MainWindow
     private async Task OpenHistory()
     {
         var saved=(await Call("chats")).AsArray();
-        await Reload();
+        if(request==null)await Reload();
         OpenPanel("聊天记录","切换对话，或从空白聊天开始。","\uE81C");
         var messages=state["messages"]!.AsArray();
         var current=Card(PageContent,"当前聊天");
         if(messages.Count==0)current.Children.Add(Caption("还没有消息，发送第一条消息后将自动保存。"));
-        else current.Children.Add(ChatRow(S(messages[0]!["text"]),messages[messages.Count-1]!["at"],null));
+        else current.Children.Add(ChatRow(S(state["chatTitle"]??messages[0]!["text"]),messages[messages.Count-1]!["at"],null));
         var archive=Card(PageContent,"历史聊天  ·  "+saved.Count);
         if(saved.Count==0)archive.Children.Add(Caption("新建聊天后，之前的对话会出现在这里。"));
         foreach(var item in saved)archive.Children.Add(ChatRow(S(item!["title"]),item["at"],S(item["id"])));
@@ -144,6 +147,7 @@ public sealed partial class MainWindow
     }
     private Grid ChatRow(string title,JsonNode? date,string? id)
     {
+        var displayedEpoch=state["chatEpoch"];
         string time="";
         if(long.TryParse(S(date),out long ms) && ms>=0 && ms<=253402300799999)
             time=DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("yyyy-MM-dd   HH:mm");
@@ -154,23 +158,54 @@ public sealed partial class MainWindow
             string subject=title.Length>64?title[..64]+"…":title;
             if(!await Dialog(id==null?"删除当前聊天？":"删除这段聊天？",
                 Label("「"+subject+"」\n\n删除后无法恢复，其他聊天和记忆会保留。"+(id==null && Talking?"当前通话将结束。":"")),"删除"))return;
-            if(id==null)await SelectChat("clear");
+            if(id==null)await SelectChat("clear",chatEpoch:displayedEpoch);
             else{await Call("chat-delete",new{id});await OpenHistory();PanelStatus("已删除这段聊天。");}
         },true);
-        return id==null?Row(label,del):Row(label,ActionButton("打开",()=>SelectChat("chat-open",id)),del);
+        if(id==null)return Row(label,del);
+        var rename=IconButton("\uE70F","重命名",()=>RenameChat(id,title));
+        return Row(label,ActionButton("打开",()=>SelectChat("chat-open",id)),rename,del);
+    }
+
+    private async Task RenameChat(string id,string title)
+    {
+        var input=new TextBox { Text=title.ReplaceLineEndings(" "), PlaceholderText="聊天标题",
+            Header="最多 48 个字符", CornerRadius=new CornerRadius(10) };
+        var error=Caption("");
+        error.Foreground=Brush(181,54,81);
+        var form=new StackPanel { Spacing=8, Children={input,error} };
+        input.Loaded+=(_,_)=>{input.Focus(FocusState.Programmatic);input.SelectAll();};
+        while(await Dialog("重命名聊天",form,"保存")){
+            var text=input.Text.Trim();
+            int count=0;
+            foreach(var rune in text.EnumerateRunes())count++;
+            if(count is 0 or >48){
+                error.Text="请填写 1 到 48 个字符的标题。";
+                continue;
+            }
+            if(text==title)return;
+            await Call("chat-rename",new{id,title=text});
+            await OpenHistory();
+            PanelStatus("标题已更新。");
+            return;
+        }
     }
     private void Memory(object sender,RoutedEventArgs e)=>Run(()=>Change(OpenMemory));
     private async Task OpenMemory()
     {
-        if(Yes((await Call("memory-sync"))["conflict"])){
-            var preview=await Call("memory-preview");
-            var compare=new StackPanel {Spacing=8};
-            foreach(var key in new[]{"current","edited"}){
-                compare.Children.Add(Caption(key=="current"?"应用中的记忆":"文件中的记忆"));
-                foreach(var item in preview[key]!.AsArray())compare.Children.Add(Label(S(item)));
+        if(request!=null){Show("请等待回复完成或先停止回复。");return;}
+        string? warning=null;
+        try{
+            if(Yes((await Call("memory-sync"))["conflict"])){
+                var preview=await Call("memory-preview");
+                var compare=new StackPanel {Spacing=8};
+                foreach(var key in new[]{"current","edited"}){
+                    compare.Children.Add(Caption(key=="current"?"应用中的记忆":"文件中的记忆"));
+                    foreach(var item in preview[key]!.AsArray())compare.Children.Add(Label(S(item)));
+                }
+                if(await Dialog("用文件中的记忆替换？",compare,"替换"))await Call("memory-apply",preview);
+                else warning="未合并文件修改。可在记事本中继续编辑。";
             }
-            if(await Dialog("用文件中的记忆替换？",compare,"替换"))await Call("memory-apply",preview);
-        }
+        }catch(Exception error){warning=error.Message;}
         await Reload();
         OpenPanel("记忆","这里的内容可以在不同聊天间保留。","\uE82D");
         memoryPage=true;
@@ -206,9 +241,13 @@ public sealed partial class MainWindow
         },true)));
         PageActions.Children.Add(ActionButton("用记事本编辑",async()=>{
             var r=await Call("memory-open");
-            PanelStatus(Yes(r["conflict"])?"文件已有改动，请重新打开记忆核对。":"保存文件后点完成同步。");
+            if(Yes(r["conflict"])){
+                if(!await Dialog("继续编辑已有文件？",Label("文件与应用中的记忆不同。继续会打开现有文件，保留双方的内容。"),"打开文件"))return;
+                await Call("memory-open",new{choice="resume"});
+            }
+            PanelStatus("保存文件后点完成同步。");
         }));
         PageActions.Children.Add(ActionButton("完成",FinishPanel,true));
-        PanelStatus("每条最多 240 个字");
+        PanelStatus(warning??"每条最多 240 个字",warning!=null);
     }
 }

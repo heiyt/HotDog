@@ -98,6 +98,14 @@ impl App {
         }
         Ok(())
     }
+    /// Native clients also preflight before stopping voice. The actual clear
+    /// repeats this check while holding the store lock. Older clients omit it.
+    pub fn check_clear(&self, request: &Value) -> Result<()> {
+        if let Some(value) = request.get("chatEpoch") {
+            self.check_chat(Some(value.as_u64().ok_or("聊天标识无效")?))?;
+        }
+        Ok(())
+    }
     fn changed_chat(&self) {
         self.chat_epoch.fetch_add(1, Ordering::Release);
         *self.last_voice.lock().unwrap() = None;
@@ -125,18 +133,23 @@ impl App {
         Self::with_vault(dir, None)
     }
     pub fn with_vault(dir: &Path, vault: Option<Vault>) -> Result<Self> {
+        // A GTK window can outlive the daemon. Avoid reusing its previous
+        // session numbers after restart and keep them exact in JSON clients.
+        let mut seed = [0; 8];
+        getrandom::getrandom(&mut seed).map_err(|_| "无法生成聊天标识")?;
         Ok(Self {
             device: None,
             store: Mutex::new(Store::open(dir, vault)?),
             robot: robot::Robot::new(),
             quit: AtomicBool::new(false),
             active: Mutex::new(None),
-            chat_epoch: AtomicU64::new(0),
+            chat_epoch: AtomicU64::new(u64::from_le_bytes(seed) >> 16),
             last_voice: Mutex::new(None),
         })
     }
     fn view(&self, d: &Data) -> Value {
         let mut v = json!(d);
+        v["chatEpoch"] = json!(self.chat_epoch());
         let p = &d.services;
         v["asrTimeoutSeconds"] = json!(providers::asr_limits(&p.asr));
         v["seedVoices"] = json!(state::SEED_VOICES);
@@ -275,8 +288,8 @@ impl App {
         } else {
             format!("API · {}", snapshot.services.chat.model)
         };
-        // Every writer checks active first. With the matching request still
-        // held, the private snapshot (including any correction) is current.
+        // Writers of the current chat check active first. Archive titles live
+        // outside this snapshot, so a concurrent rename survives the commit.
         snapshot.turn(text.to_string(), reply, tone, source);
         let mut store = self.store.lock().unwrap();
         store.save(snapshot)?;
@@ -289,6 +302,17 @@ impl App {
         result["hangup"] = json!(hangup);
         Ok(result)
     }
+    /// Native clients keep waiting for the original reply when cancellation
+    /// arrives before the chat request, or after its response was committed.
+    pub fn cancel_pending(&self, request: &Value) -> Result<bool> {
+        let id = field(request, "id")?;
+        let mut active = self.active.lock().unwrap();
+        if active.as_ref().map(|p| p.id.as_ref()) != Some(id) {
+            return Ok(false);
+        }
+        *active = None;
+        Ok(true)
+    }
     pub fn api(&self, path: &str, v: &Value) -> Result<Value> {
         match path {
             "/api/chat" => return self.ask(v),
@@ -300,10 +324,8 @@ impl App {
                 );
             }
             "/api/cancel" => {
-                let mut a = self.active.lock().unwrap();
-                if a.as_ref().map(|p| p.id.as_ref()) == Some(field(v, "id")?) {
-                    *a = None;
-                }
+                // The original Web API treats retries as a success.
+                self.cancel_pending(v)?;
                 return Ok(json!({}));
             }
             "/api/character" => return character::handle(&self.store.lock().unwrap().path, v),
@@ -326,8 +348,12 @@ impl App {
                 self.quit.store(true, Ordering::SeqCst);
                 return Ok(json!({}));
             }
-            "/api/state" => {
-                let store = self.store.lock().unwrap();
+            "/api/chats" => return Ok(self.store.lock().unwrap().chat_list()),
+            "/api/state" | "/api/chat-rename" => {
+                let mut store = self.store.lock().unwrap();
+                if path == "/api/chat-rename" {
+                    store.rename_chat(field(v, "id")?, v["title"].as_str().unwrap_or(""))?;
+                }
                 let mut v = self.view(&store.data);
                 v["keyError"] = json!(store.key_error);
                 return Ok(v);
@@ -351,9 +377,6 @@ impl App {
             return Err("请先等回复完成或点停止".into());
         }
         let mut st = self.store.lock().unwrap();
-        if path == "/api/chats" {
-            return Ok(st.chat_list());
-        }
         if matches!(
             path,
             "/api/chat-new" | "/api/chat-open" | "/api/chat-delete"
@@ -434,6 +457,8 @@ impl App {
                 next.memories.retain(|s| s != note);
             }
             "/api/clear" => {
+                self.check_clear(v)?;
+                next.chat_title = None;
                 next.messages.clear();
                 next.mood = "neutral".into();
             }
@@ -518,6 +543,30 @@ impl App {
 }
 
 #[test]
+fn clear_accepts_a_confirmation_only_once_even_across_concurrent_clients() {
+    let dir = std::env::temp_dir().join(token());
+    let app = App::new(&dir).unwrap();
+    let state = app.api("/api/state", &Value::Null).unwrap();
+    let epoch = state["chatEpoch"].as_u64().unwrap();
+    for invalid in [Value::Null, json!(-1), json!(1.5), json!(epoch.to_string())] {
+        let invalid_request = json!({"chatEpoch":invalid});
+        assert!(app.api("/api/clear", &invalid_request).is_err());
+    }
+    let confirm = json!({"chatEpoch":epoch});
+    let clear = || app.api("/api/clear", &confirm);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(clear);
+        let local = clear();
+        let remote = worker.join().unwrap();
+        assert_ne!(local.is_ok(), remote.is_ok());
+        assert_eq!(local.and(remote).unwrap_err(), "聊天已切换");
+    });
+    assert_eq!(app.chat_epoch(), epoch + 1);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn stream_preview_handles_split_periods_and_multibyte_text() {
     let mut scanned = 0;
     let mut raw = String::new();
@@ -536,6 +585,62 @@ fn stream_preview_handles_split_periods_and_multibyte_text() {
             expected
         );
     }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn archive_rename_during_voice_reply_survives_the_pending_commit() {
+    use std::{fs, thread, time::Duration};
+    use tiny_http::{Response, Server};
+    let dir = std::env::temp_dir().join(token());
+    let app = App::new(&dir).unwrap();
+    let provider = Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/chat", provider.server_addr());
+    app.api(
+        "/api/settings",
+        &json!({
+            "name":"热狗", "persona":"测试","services":{"chat":{"url":url,"model":"mock"}}
+        }),
+    )
+    .unwrap();
+    app.api(
+        "/api/chat",
+        &json!({"id":"old","text":"记住：苹果","speak":true}),
+    )
+    .unwrap();
+    app.api("/api/chat-new", &Value::Null).unwrap();
+    let history = || app.api("/api/chats", &Value::Null).unwrap();
+    thread::scope(|scope| {
+        let voice = scope.spawn(|| {
+            app.api(
+                "/api/chat",
+                &json!({
+                    "id":"voice","text":"当前问题","voice":true,"stream":true,"speak":true
+                }),
+            )
+        });
+        let request = provider
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let item = &history()[0];
+        app.api(
+            "/api/chat-rename",
+            &json!({"id":item["id"],"title":"上次通话"}),
+        )
+        .unwrap();
+        request
+            .respond(Response::from_string(
+                r#"{"choices":[{"message":{"content":"收到"}}]}"#,
+            ))
+            .unwrap();
+        let state = voice.join().unwrap().unwrap();
+        assert_eq!(state["messages"][0]["text"], "当前问题");
+        assert_eq!(state["messages"][1]["text"], "收到");
+        assert_eq!(history()[0]["title"], "上次通话");
+    });
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(all(test, not(target_os = "android")))]

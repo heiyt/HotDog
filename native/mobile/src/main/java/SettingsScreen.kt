@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,16 +45,22 @@ private class SettingsDraft(rows: List<JSONObject>) {
         return fields[id]?.getString("value") != values[id]?.trim()
     }
 
-    fun losingKeys() = fields.any { (id, field) ->
+    fun losingKeys() = fields.mapNotNull { (id, field) ->
+        if (!field.optBoolean("saved")) return@mapNotNull null
         val service = id.substringAfter('.').substringBefore('.')
-        field.optBoolean("saved") && (removed[service] == true ||
-            (urlChanged(service) && values[id].isNullOrBlank()))
+        if (removed[service] == true || (urlChanged(service) && values[id].isNullOrBlank())) {
+            field.getString("label").substringBefore(" · ").removeSuffix(" API Key")
+        } else null
     }
 
     fun replacesVault() = removed.containsValue(true) ||
         values.any { (id, value) -> id.endsWith(".key") && value.isNotBlank() }
 
-    fun json() = JSONObject(values.toMap()).put("removeKeys", JSONObject(removed.toMap()))
+    fun json() = JSONObject(values.toMap()).apply {
+        // Keep any typed replacement in memory for Undo, never submit it for a removed service.
+        for ((service, remove) in removed) if (remove) put("services.$service.key", "")
+        put("removeKeys", JSONObject(removed.toMap()))
+    }
 }
 
 @Composable
@@ -65,7 +72,7 @@ internal fun SettingsScreen(
     var tab by remember { mutableIntStateOf(0) }
     var discard by remember { mutableStateOf(false) }
     var resetPrompt by remember { mutableStateOf(false) }
-    var removePrompt by remember { mutableStateOf(false) }
+    var removePrompt by remember { mutableStateOf(emptyList<String>()) }
     var vaultPrompt by remember { mutableStateOf(false) }
     fun exit() {
         if (!busy) {
@@ -74,9 +81,10 @@ internal fun SettingsScreen(
     }
     Page("设置", ::exit, {
         Button({
+            val losingKeys = draft.losingKeys()
             when {
                 keyError && draft.replacesVault() -> vaultPrompt = true
-                draft.losingKeys() -> removePrompt = true
+                losingKeys.isNotEmpty() -> removePrompt = losingKeys
                 else -> save(draft.json())
             }
         }, enabled = !busy) { Text("保存") }
@@ -154,8 +162,9 @@ internal fun SettingsScreen(
     if (discard) Confirm("放弃修改？", "还有未保存的设置。", "放弃修改", { discard = false }, back)
     if (resetPrompt) Confirm("恢复小狗形象？", "再次使用当前形象需要重新导入文件。", "恢复",
         { resetPrompt = false }) { resetPrompt = false; reset() }
-    if (removePrompt) Confirm("移除已保存的密钥？", "已选择移除密钥，或修改了接口地址而未填写新密钥。",
-        "移除并保存", { removePrompt = false }) { removePrompt = false; save(draft.json()) }
+    if (removePrompt.isNotEmpty()) Confirm("移除已保存的密钥？",
+        "保存后将移除${removePrompt.joinToString("、")}的密钥。下次使用这些服务时需要重新填写。",
+        "移除并保存", { removePrompt = emptyList() }) { removePrompt = emptyList(); save(draft.json()) }
     if (vaultPrompt) Confirm("替换无法解密的密钥？", "原有密钥目前无法读取。替换后，旧密钥可能无法恢复。请确认已经备份。",
         "确认替换", { vaultPrompt = false }) {
         vaultPrompt = false
@@ -214,7 +223,7 @@ private fun Fields(draft: SettingsDraft, vararg ids: String) {
                     id.endsWith(".url") -> KeyboardType.Uri
                     else -> KeyboardType.Text
                 }
-                OutlinedTextField(value, { draft.values[id] = it }, Modifier.fillMaxWidth(),
+                OutlinedTextField(if (remove) "" else value, { draft.values[id] = it }, Modifier.fillMaxWidth(),
                     label = { Text(label) }, singleLine = id != "persona", enabled = !remove,
                     minLines = if (id == "persona") 4 else 1, maxLines = if (id == "persona") 9 else 1,
                     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
@@ -223,15 +232,24 @@ private fun Fields(draft: SettingsDraft, vararg ids: String) {
                 if (saved) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(when {
-                            remove -> "保存后移除"
+                            remove -> "待移除，保存后生效"
                             draft.urlChanged(service) -> "新地址需重填密钥"
                             value.isNotBlank() -> "保存后更新密钥"
                             else -> "已保存，留空保留"
-                        }, Modifier.weight(1f), color = grey, fontSize = 13.sp)
-                        TextButton({
-                            draft.removed[service] = !remove
-                            if (!remove) draft.values[id] = ""
-                        }) { Text(if (remove) "撤销" else "移除密钥", color = danger) }
+                        }, Modifier.weight(1f).padding(end = 8.dp), color = if (remove) danger else grey, fontSize = 13.sp)
+                        val tint = if (remove) violet else danger
+                        OutlinedButton(
+                            onClick = { draft.removed[service] = !remove },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = tint),
+                            border = BorderStroke(1.dp, tint.copy(alpha = .55f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            if (!remove) {
+                                Icon(Icons.Default.Delete, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text(if (remove) "撤销移除" else "移除密钥")
+                        }
                     }
                 }
             }

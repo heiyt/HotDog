@@ -1,14 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Input;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Windows.Storage.Streams;
 using Windows.System;
 using static HotDog.Core;
 using static Microsoft.UI.Xaml.Visibility;
@@ -19,7 +16,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer timer = new();
     private bool commanding, stopping;
     private bool? lastTalking;
-    private int voiceEpoch;
+    private int voiceEpoch, reloadEpoch;
     private JsonNode state = new JsonObject(), status = new JsonObject();
     private string? request;
     private bool voice, polling, modal, closed;
@@ -54,131 +51,38 @@ public sealed partial class MainWindow : Window
         if(closed)return;
         timer.Start();
 #if PREVIEW
-        await Task.Delay(1100);
-        await Snapshot("welcome");
-        await Switch(true);
-        await Task.Delay(650);
-        await Snapshot("voice");
-        timer.Stop();
-        ++voiceEpoch;
-        await CheckVoicePreview();
-        await Switch(false);
-        await OpenSettings();
-        await Task.Delay(380);
-        await Snapshot("settings");
-        HidePanel();
-        if(Environment.GetEnvironmentVariable("HOTDOG_PREVIEW_FIXTURES")=="1" &&
-            Array.IndexOf(Environment.GetCommandLineArgs(),"--data-dir")>=0){
-            await Call("chat",new{id=Guid.NewGuid().ToString("N"),text="记住：我喜欢打篮球"});
-            await Call("chat-new");
-            await Call("chat",new{id=Guid.NewGuid().ToString("N"),text="记住：我想学一首新歌"});
-        }
-        await OpenHistory();
-        await Task.Delay(360);
-        await Snapshot("history");
-        HidePanel();
-        await Task.Delay(220);
-        await Snapshot("chat");
-        await OpenMemory();
-        await Task.Delay(320);
-        await Snapshot("memory");
-        HidePanel();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(396,640));
-        await Task.Delay(290);
-        await Snapshot("narrow-chat");
-        await OpenSettings();
-        await Task.Delay(320);
-        await Snapshot("narrow");
-        HidePanel();
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"settings-ok.txt"),"Settings opened");
-        Close();
+        await CheckPreview();
 #endif
         if(!closed && Array.IndexOf(Environment.GetCommandLineArgs(),"--login-voice")>=0 && Yes(state["voice"]?["startVoice"])) await Switch(true);
     });
-#if PREVIEW
-    private async Task CheckVoicePreview()
-    {
-        // Exercise the same view bindings with simulated status, no mic or provider.
-        var texture=Dog.Source;
-        var cfg=state["voice"]!;
-        var original=cfg.DeepClone();
-        cfg["engine"]="classic";
-        cfg["wakeWord"]="你好热狗";
-        void Simulate(bool active,string phase,int level=0,string mood="neutral"){
-            status=new JsonObject{["running"]=true,["active"]=active,["waiting"]=!active,["armed"]=phase.StartsWith("等待唤醒"),
-                ["phase"]=phase,["mood"]=mood,["level"]=level};
-            UpdateVoice();
-            if(TitleLabel.Text!=(active?"对话中":"等待唤醒") || !ReferenceEquals(texture,Dog.Source))
-                throw new InvalidOperationException("语音状态或底图异常");
-        }
-        try{
-            Simulate(false,"正在准备语音");
-            Simulate(false,"等待唤醒 · 你好热狗");
-            await Task.Delay(270);
-            await Snapshot("waiting");
-            Simulate(true,"正在说话",80);
-            await Task.Delay(180);
-            await Snapshot("speech");
-            int samples=0;
-            var scales=new HashSet<double>();
-            void Sample(object? o,object args){samples++;scales.Add(Jaw.ScaleY);}
-            CompositionTarget.Rendering+=Sample;
-            for(int i=0;i<40;i++){
-                Simulate(true,"正在说话",i%6*18,i<20?"happy":"neutral");
-                await Task.Delay(40);
-            }
-            CompositionTarget.Rendering-=Sample;
-            Simulate(false,"正在准备语音");
-            Simulate(false,"等待唤醒 · 你好热狗");
-            await Task.Delay(500);
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"animation.txt"),
-                $"frames={samples} jawPositions={scales.Count} resting={Jaw.ScaleY} textureUnchanged={ReferenceEquals(texture,Dog.Source)}");
-            if(scales.Count<4 || Jaw.ScaleY!=0)throw new InvalidOperationException("口型动画异常");
-        }catch(Exception ex){
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"animation-error.txt"),ex.ToString());
-        }finally{state["voice"]=original;}
-    }
-    private async Task Snapshot(string name)
-    {
-        var image=new RenderTargetBitmap();
-        await image.RenderAsync(Root);
-        var pixels=await image.GetPixelsAsync();
-        byte[] data=new byte[pixels.Length];
-        DataReader.FromBuffer(pixels).ReadBytes(data);
-        using var output=new InMemoryRandomAccessStream();
-        var encoder=await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId,output);
-        encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,(uint)image.PixelWidth,(uint)image.PixelHeight,96,96,data);
-        await encoder.FlushAsync();
-        output.Seek(0);
-        using var file=File.Create(Path.Combine(AppContext.BaseDirectory,name+".png"));
-        await output.AsStreamForRead().CopyToAsync(file);
-    }
-#endif
     private void Layout(object sender,SizeChangedEventArgs e)
     {
         if(e.NewSize.Width!=e.PreviousSize.Width)
             foreach(StackPanel line in Messages.Children)
                 if(line.Children[line.Children.Count-1] is Border bubble)bubble.MaxWidth=BubbleWidth;
-        bool narrow=e.NewSize.Width<850;
+        bool narrow=e.NewSize.Width<910;
         Grid.SetRow(Modes,narrow?1:0);
         Modes.Margin=new Thickness(0,narrow?10:0,0,0);
-        ModelBadge.Visibility=e.NewSize.Width<580?Collapsed:Visibility.Visible;
+        ModelBadge.Visibility=e.NewSize.Width<584?Collapsed:Visibility.Visible;
         MemoryLabel.Visibility=e.NewSize.Width<470?Collapsed:Visibility.Visible;
-        NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-296,45,150);
+        NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-(narrow?502:808),45,150);
+        if(e.NewSize.Width<584)NameLabel.MaxWidth=Math.Clamp(e.NewSize.Width-296,45,150);
         Header.Padding=new Thickness(e.NewSize.Width<480?6:22,12,12,12);
         SizeDog();
     }
     private void SizeDog() => Orbit.Width=Orbit.Height=Math.Clamp(Root.ActualHeight-(voice?392:390),144,voice?312:232);
     private async Task Reload()
     {
-        state=await Call("state");
+        int revision=++reloadEpoch;
+        var next=await Call("state");
+        if(closed||revision!=reloadEpoch)return;
+        state=next;
         NameLabel.Text=S(state["name"]);
-        string model=S(state["services"]?["chat"]?["model"]);
-        Model.Text=model==""?"配置模型":model.Contains("deepseek",StringComparison.OrdinalIgnoreCase)?"DeepSeek":model;
         if(skinRevision==0){
             try{await LoadPortrait();}
             catch(Exception ex){Show(ex.Message+"。请在设置中恢复小狗或重新导入形象。");}
         }
+        if(closed||revision!=reloadEpoch)return;
         Messages.Children.Clear();
         foreach(var item in state["messages"]!.AsArray()) Bubble(S(item!["text"]),S(item["role"])=="user");
         Draw();
@@ -218,6 +122,7 @@ public sealed partial class MainWindow : Window
         SizeDog();
         Animate(Hero.Visibility==Visibility.Visible);
         if(!voice){
+            TextStatus();
             TitleLabel.Text="嗨，我是"+NameLabel.Text;
             Subtitle.Text="今天想聊点什么？";
             SetPose("neutral",0);
@@ -241,6 +146,7 @@ public sealed partial class MainWindow : Window
         string subtitle=S(status["phase"]);
         if(Yes(status["armed"]))subtitle=$"说「{WakeWord}」唤醒我";
         if(subtitle=="")subtitle=arming?"正在准备语音":"点击下方按钮，和我说说话";
+        VoiceStatus(talking,arming);
         if(TitleLabel.Text!=title)TitleLabel.Text=title;
         if(Subtitle.Text!=subtitle)Subtitle.Text=subtitle;
         if(lastTalking!=talking){
@@ -252,7 +158,7 @@ public sealed partial class MainWindow : Window
         CallButton.IsEnabled=!Yes(status["starting"]);
         string mood=!talking?"neutral":S(status["phase"]) switch {
             "我在听" or "正在识别"=>"listen","正在思考"=>"thinking",_=>S(status["mood"])};
-        SetPose(mood,talking?status["level"]?.GetValue<int>()??0:0);
+        SetPose(mood,talking && S(status["phase"])=="正在说话"?status["level"]?.GetValue<int>()??0:0);
     }
     private void SetPollRate()
     {
@@ -273,9 +179,9 @@ public sealed partial class MainWindow : Window
             if(voice)UpdateVoice();
             SetPollRate();
             // The transcript is hidden during a call. Switch(false) refreshes it once.
-            if(!voice && Yes(status["dirty"]))await Reload();
+            if(!voice && !changing && request==null && Yes(status["dirty"]))await Reload();
             if(current["notice"] is JsonNode n)Show(S(n));
-            if(!modal && current["pending"] is JsonNode p)Run(()=>ConfirmDevice(p));
+            if(!changing && !modal && current["pending"] is JsonNode p)Run(()=>ConfirmDevice(p));
         }finally{polling=false;}
     }
     private async Task ConfirmDevice(JsonNode p)
@@ -294,7 +200,8 @@ public sealed partial class MainWindow : Window
     }
     private async Task Switch(bool on)
     {
-        if(request!=null||on==voice||commanding||closed||state["voice"]==null)return;
+        if(request!=null){Show("请先停止当前回复。");return;}
+        if(on==voice||commanding||closed||state["voice"]==null)return;
         ++voiceEpoch;
         commanding=true;
         voice=on;
@@ -313,10 +220,10 @@ public sealed partial class MainWindow : Window
             SetPollRate();
         }
     }
-    private void Chat(object sender,RoutedEventArgs e)=>Run(()=>Switch(false));
-    private void Voice(object sender,RoutedEventArgs e)=>Run(()=>Switch(true));
+    private void Chat(object sender,RoutedEventArgs e){if(!changing)Run(()=>Switch(false));}
+    private void Voice(object sender,RoutedEventArgs e){if(!changing)Run(()=>Switch(true));}
     private void Toggle(object sender,RoutedEventArgs e)=>Run(async()=>{
-        if(!voice||commanding||Yes(status["starting"]))return;
+        if(!voice||changing||commanding||Yes(status["starting"]))return;
         ++voiceEpoch;
         commanding=true;
         try{
@@ -329,18 +236,40 @@ public sealed partial class MainWindow : Window
         }
     });
     private void Suggest(object sender,RoutedEventArgs e){Entry.Text=(string)((Button)sender).Content; Entry.Focus(FocusState.Programmatic);}
-    private void OnKey(object sender,KeyRoutedEventArgs e){if(e.Key==VirtualKey.Enter){e.Handled=true;Send(sender,e);}}
-    private void Send(object sender,RoutedEventArgs e)=>Run(async()=>{
-        if(request!=null){await Call("cancel",new{id=request});return;}
+    private void OnKey(object sender,KeyRoutedEventArgs e){if(e.Key==VirtualKey.Enter){e.Handled=true;if(request==null)Send(sender,e);}}
+    private void Send(object sender,RoutedEventArgs e)=>Run(SendOrStop);
+    private async Task SendOrStop()
+    {
+        if(changing||commanding||closed||voice||SheetOpen||state["voice"]==null)return;
+        if(request is string pending){
+            await Call("cancel",new{id=pending});
+            if(request==pending)await FinishRequest();
+            return;
+        }
         string text=Entry.Text.Trim();
         if(text=="")return;
-        request=Guid.NewGuid().ToString("N");
+        string id=Guid.NewGuid().ToString("N");
+        ++reloadEpoch;
+        request=id;
         Entry.Text=""; Arrow.Glyph="\uE71A";
         Bubble(text,true); Bubble("正在思考…",false); Draw();ScrollToEnd();
-        try{ await Call("chat",new{id=request,text}); }
-        catch{ if(Entry.Text=="") Entry.Text=text; throw; }
-        finally{request=null;Arrow.Glyph="\uE74A";await Reload();}
-    });
+        var chatEpoch=state["chatEpoch"];
+        try{ await Call("chat",new{id,text,chatEpoch}); }
+        catch{
+            // A stopped request can return after another chat has already begun.
+            if(request!=id||closed)return;
+            if(Entry.Text=="")Entry.Text=text;
+            throw;
+        }
+        finally{if(request==id && !closed)await FinishRequest();}
+    }
+    private async Task FinishRequest()
+    {
+        request=null;
+        Arrow.Glyph="\uE74A";
+        TextStatus();
+        await Reload();
+    }
     private static TextBlock Label(string text) => new(){Text=text,TextWrapping=TextWrapping.Wrap,MaxWidth=398};
     private async Task<bool> Dialog(string title,FrameworkElement content,string ok="")
     {
@@ -349,6 +278,9 @@ public sealed partial class MainWindow : Window
         try{
             var scroll=new ScrollViewer{Content=content,MaxHeight=Math.Max(166,Root.ActualHeight-245),Width=Math.Clamp(Root.ActualWidth-125,225,416)};
             var panel=new ContentDialog{XamlRoot=Root.XamlRoot,Title=title,Content=scroll,PrimaryButtonText=ok,CloseButtonText=ok==""?"完成":"取消"};
+#if PREVIEW
+            previewDialog=panel;
+#endif
             try{return await panel.ShowAsync()==ContentDialogResult.Primary;}
             finally{scroll.Content=null;}
         }finally{modal=false;}

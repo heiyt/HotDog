@@ -65,6 +65,9 @@ entry:focus-within, .editor:focus-within { border-color: #9e93f1; }
 .soft:hover { background: #e5e1ff; }
 .danger { color: #b24459; background: #fff1f4; border-color: transparent; }
 .danger:hover { color: #97243f; background: #ffe6ed; border-color: transparent; }
+.danger:checked { background: #f0eeff; color: #5c4bb9; border-color: #ded8ff; }
+.rename { padding: 16px; }
+.rename entry { margin-top: 8px; }
 .body { padding: 14px; }
 .card {
     background: #fff;
@@ -99,3 +102,8 @@ checkbutton check { margin-right: 6px; }
 .compact .toolbar { margin: 4px 9px 0; }
 .compact .body { padding: 7px 10px; }
 .compact .dock { margin: 2px 8px 5px; }
+.narrow .body { padding: 8px; }
+.narrow .header { padding: 5px; }
+.narrow .card { padding: 10px; }
+.narrow .card button, .narrow .header button { padding-left: 6px; padding-right: 6px; }
+.narrow .switch button { padding-left: 10px; padding-right: 10px; }

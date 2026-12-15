@@ -78,7 +78,7 @@ impl Frames {
         } else {
             Body::Skin(Layer::decode(&v["png"])?)
         };
-        // Only pre-1.0 cores returned the icon in a separate response.
+        // Older cores returned the icon in a separate response.
         let icon = if v["icon"].is_string() {
             Layer::decode(&v["icon"])?
         } else {

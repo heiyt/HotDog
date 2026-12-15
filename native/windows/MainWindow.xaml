@@ -15,9 +15,6 @@
     <SplineDoubleKeyFrame KeyTime="0:0:4.66" Value="1" KeySpline="0.15,0 0.6,1"/>
    </DoubleAnimationUsingKeyFrames>
   </Storyboard>
-  <LinearGradientBrush x:Key="Iris" StartPoint="0,0" EndPoint="0.15,1">
-   <GradientStop Color="#663A30" Offset="0"/><GradientStop Color="#311D26" Offset=".52"/><GradientStop Color="#51282A" Offset="1"/>
-  </LinearGradientBrush>
   <Style TargetType="Button">
    <Setter Property="BorderThickness" Value="0"/>
    <Setter Property="CornerRadius" Value="16"/>
@@ -44,7 +41,11 @@
    </Image>
    <TextBlock x:Name="NameLabel" Text="热狗" FontWeight="Bold" FontSize="19" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis"/>
    <Border x:Name="ModelBadge" Background="#F5F5FA" CornerRadius="14" Padding="11,5" VerticalAlignment="Center">
-    <TextBlock x:Name="Model" FontSize="12" Foreground="#67677B" MaxWidth="108" TextTrimming="CharacterEllipsis"/>
+    <StackPanel Orientation="Horizontal" Spacing="6">
+     <Ellipse x:Name="Indicator" Width="6" Height="6" Fill="#8A86A2"/>
+     <TextBlock x:Name="Model" FontSize="12" Foreground="#67677B" MaxWidth="70" TextTrimming="CharacterEllipsis"/>
+     <TextBlock x:Name="ModelPhase" FontSize="12" Foreground="#67677B"/>
+    </StackPanel>
    </Border>
   </StackPanel>
   <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2">
@@ -88,45 +89,35 @@
        <Canvas.RenderTransform><CompositeTransform x:Name="EyeRig"/></Canvas.RenderTransform>
        <Canvas Width="144" Height="100">
         <Canvas.RenderTransform><TranslateTransform x:Name="Brows"/></Canvas.RenderTransform>
-       <Path Data="M15 21 Q22 15 32 19" Stroke="#81412C" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-        <Path.RenderTransform><RotateTransform x:Name="BrowL" CenterX="24" CenterY="19"/></Path.RenderTransform>
-       </Path>
-       <Path Data="M112 19 Q122 15 129 21" Stroke="#81412C" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-        <Path.RenderTransform><RotateTransform x:Name="BrowR" CenterX="120" CenterY="19"/></Path.RenderTransform>
-       </Path>
+       <Image x:Name="LeftBrowArt" Canvas.Left="11" Canvas.Top="11" Width="26" Height="14">
+        <Image.RenderTransform><RotateTransform x:Name="BrowL" CenterX="13" CenterY="7"/></Image.RenderTransform>
+       </Image>
+       <Image x:Name="RightBrowArt" Canvas.Left="107" Canvas.Top="11" Width="26" Height="14">
+        <Image.RenderTransform><RotateTransform x:Name="BrowR" CenterX="13" CenterY="7"/></Image.RenderTransform>
+       </Image>
        </Canvas>
        <Canvas Width="144" Height="100">
         <Canvas.RenderTransform><CompositeTransform x:Name="Gaze"/></Canvas.RenderTransform>
        <Canvas Width="144" Height="100">
         <Canvas.RenderTransform><ScaleTransform x:Name="Blink" CenterY="50"/></Canvas.RenderTransform>
-        <Canvas Width="144" Height="100">
-         <Canvas.RenderTransform><ScaleTransform x:Name="LeftEye" CenterX="26" CenterY="50"/></Canvas.RenderTransform>
-         <Ellipse Canvas.Left="12" Canvas.Top="33" Width="28" Height="34" Fill="{StaticResource Iris}"/>
-         <Path Data="M18 59 Q26 66 34 59 Q27 70 18 59" Fill="#AC653D"/>
-         <Ellipse Canvas.Left="16.5" Canvas.Top="38.5" Width="10" Height="10" Fill="White"/>
-         <Ellipse Canvas.Left="29" Canvas.Top="51" Width="4.4" Height="4.4" Fill="#FFF4DE"/>
-        </Canvas>
-        <Canvas Width="144" Height="100">
-         <Canvas.RenderTransform><ScaleTransform x:Name="RightEye" CenterX="118" CenterY="50"/></Canvas.RenderTransform>
-         <Ellipse Canvas.Left="104" Canvas.Top="33" Width="28" Height="34" Fill="{StaticResource Iris}"/>
-         <Path Data="M110 59 Q118 66 126 59 Q119 70 110 59" Fill="#AC653D"/>
-         <Ellipse Canvas.Left="108.5" Canvas.Top="38.5" Width="10" Height="10" Fill="White"/>
-         <Ellipse Canvas.Left="121" Canvas.Top="51" Width="4.4" Height="4.4" Fill="#FFF4DE"/>
-        </Canvas>
+        <Image x:Name="LeftEyeArt" Canvas.Left="10" Canvas.Top="30" Width="32" Height="40">
+         <Image.RenderTransform><ScaleTransform x:Name="LeftEye" CenterX="16" CenterY="20"/></Image.RenderTransform>
+        </Image>
+        <Image x:Name="RightEyeArt" Canvas.Left="102" Canvas.Top="30" Width="32" Height="40">
+         <Image.RenderTransform><ScaleTransform x:Name="RightEye" CenterX="16" CenterY="20"/></Image.RenderTransform>
+        </Image>
        </Canvas>
        </Canvas>
-       <Path x:Name="SmileL" Data="M13 54 Q26 36 39 54" Stroke="#492728" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0"/>
-       <Path x:Name="SmileR" Data="M105 54 Q118 36 131 54" Stroke="#492728" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0"/>
+       <Image x:Name="SmileL" Canvas.Left="9" Canvas.Top="39" Width="34" Height="22" Opacity="0"/>
+       <Image x:Name="SmileR" Canvas.Left="101" Canvas.Top="39" Width="34" Height="22" Opacity="0"/>
       </Canvas>
       <Canvas Width="44" Height="38">
        <Canvas.RenderTransform><CompositeTransform x:Name="MouthRig"/></Canvas.RenderTransform>
-       <Canvas Width="44" Height="34">
-        <Canvas.RenderTransform><ScaleTransform x:Name="Jaw" ScaleY="0" CenterX="22" CenterY="2"/></Canvas.RenderTransform>
-        <Ellipse Width="31" Height="32" Canvas.Left="6.5" Canvas.Top="2" Fill="#54252A"/>
-        <Ellipse Width="18" Height="10" Canvas.Left="13" Canvas.Top="22" Fill="#FF8995"/>
-       </Canvas>
-       <Path x:Name="Frown" Data="M7 8 Q22 -3 37 8" Stroke="#522829" StrokeThickness="4.4" Opacity="0" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-       <Path x:Name="Grin" Data="M2 2 Q12 13 22 2 Q32 13 42 2" Stroke="#522829" StrokeThickness="4.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+       <Image x:Name="MouthArt" Width="44" Height="38">
+        <Image.RenderTransform><ScaleTransform x:Name="Jaw" ScaleY="0" CenterX="22" CenterY="3"/></Image.RenderTransform>
+       </Image>
+       <Image x:Name="Frown" Width="44" Height="16" Opacity="0"/>
+       <Image x:Name="Grin" Width="44" Height="16"/>
       </Canvas>
        </Canvas>
       </Canvas>

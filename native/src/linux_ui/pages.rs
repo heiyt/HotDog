@@ -10,6 +10,14 @@ fn snippet(text: &str) -> String {
     out
 }
 
+fn title_break(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+fn valid_title(text: &str) -> bool {
+    let title = text.trim();
+    !title.is_empty() && !title.contains(title_break) && title.chars().count() <= 48
+}
+
 fn stamp(at: &Value) -> String {
     at.as_i64()
         .and_then(|ms| glib::DateTime::from_unix_local(ms / 1000).ok())
@@ -76,7 +84,15 @@ impl Ui {
                 .iter()
                 .find(|m| m["role"] == "user")
                 .unwrap_or(&messages[0]);
-            let title = snippet(first["text"].as_str().unwrap_or("聊天"));
+            let title = st["chatTitle"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| snippet(first["text"].as_str().unwrap_or("聊天")));
+            // Bind confirmation to the conversation this card was built for.
+            let snapshot = st["chatEpoch"]
+                .as_u64()
+                .map(|epoch| json!({"chatEpoch":epoch}))
+                .unwrap_or_default();
             current.append(&caption(&title));
             let row = Panel::new(Horizontal, 6);
             self.button(&row, "继续聊天", |u| u.show(Page::Chat))
@@ -87,7 +103,7 @@ impl Ui {
                     &format!("「{title}」的全部消息将永久删除，保留历史聊天和记忆。"),
                     "清空",
                     "clear",
-                    Value::Null,
+                    snapshot.clone(),
                 )
             })
             .add_css_class("danger");
@@ -105,7 +121,12 @@ impl Ui {
             let Some(id) = item["id"].as_str() else {
                 continue;
             };
-            let title = snippet(item["title"].as_str().unwrap_or("聊天"));
+            // A generated title may still contain line breaks from the original
+            // message. Preserve all 48 characters when editing an archived title.
+            let title = item["title"]
+                .as_str()
+                .unwrap_or("聊天")
+                .replace(title_break, " ");
             let row = panel(Horizontal, 6, "card");
             let open = json!({"id":id});
             let del = open.clone();
@@ -118,6 +139,11 @@ impl Ui {
             lines.append(&l);
             lines.append(&caption(&stamp(&item["at"])));
             button.set_child(Some(&lines));
+            let id = id.to_string();
+            let original = title.clone();
+            let rename = self.button(&row, "重命名", move |u| u.rename_chat(&id, &original));
+            rename.set_valign(Align::Center);
+            rename.add_css_class("soft");
             let b = self.button(&row, "删除", move |u| {
                 u.confirm(
                     "删除这段聊天？",
@@ -131,6 +157,43 @@ impl Ui {
             b.add_css_class("danger");
             self.body.append(&row);
         }
+    }
+    fn rename_chat(self: &Rc<Self>, id: &str, original: &str) {
+        let dialog = gtk::Dialog::builder()
+            .transient_for(&self.win)
+            .title("重命名聊天")
+            .modal(true)
+            .default_width(300)
+            .build();
+        dialog.add_button("取消", gtk::ResponseType::Cancel);
+        let save = dialog.add_button("保存", gtk::ResponseType::Accept);
+        save.add_css_class("primary");
+        dialog.set_default_response(gtk::ResponseType::Accept);
+        let content = dialog.content_area();
+        content.add_css_class("rename");
+        content.append(&caption("聊天标题 · 1–48 字，请用单行文字"));
+        let entry = Entry::builder()
+            .text(original)
+            .activates_default(true)
+            .build();
+        save.set_sensitive(valid_title(original));
+        entry.connect_changed(move |e| save.set_sensitive(valid_title(&e.text())));
+        content.append(&entry);
+        let id = id.to_string();
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(move |d, r| {
+            if r == gtk::ResponseType::Accept {
+                let value = entry.text();
+                if !valid_title(&value) {
+                    return;
+                }
+                if let Some(ui) = weak.upgrade() {
+                    ui.send("chat-rename", json!({"id":id,"title":value.trim()}))
+                }
+            }
+            d.close();
+        });
+        dialog.present();
     }
     pub(super) fn memory(self: &Rc<Self>) {
         self.clear();
@@ -195,19 +258,23 @@ impl Ui {
             .default_width(300)
             .build();
         dialog.add_button("取消", gtk::ResponseType::Cancel);
-        dialog
-            .add_button("保存", gtk::ResponseType::Accept)
-            .add_css_class("primary");
+        let save = dialog.add_button("保存", gtk::ResponseType::Accept);
+        save.add_css_class("primary");
         let input = gtk::TextView::builder()
             .wrap_mode(gtk::WrapMode::WordChar)
             .build();
         input.buffer().set_text(old);
+        input.buffer().connect_changed(move |buffer| {
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+            save.set_sensitive(!text.trim().is_empty() && text.trim().chars().nth(240).is_none());
+        });
         let view = ScrolledWindow::builder()
             .child(&input)
             .min_content_height(120)
             .build();
         view.add_css_class("editor");
         dialog.content_area().append(&view);
+        dialog.content_area().append(&caption("每条记忆 1–240 字"));
         let old = old.to_string();
         let weak = Rc::downgrade(self);
         dialog.connect_response(move |d, r| {

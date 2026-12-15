@@ -34,7 +34,11 @@ internal data class VoiceState(
     val level: Int = 0
 ) {
     companion object {
+        fun releasing(json: JSONObject) =
+            json.optBoolean("running") && !json.optBoolean("active") && !json.optBoolean("waiting")
+
         fun from(json: JSONObject): VoiceState {
+            if (releasing(json)) return VoiceState(phase = "正在切换语音")
             val active = json.optBoolean("active")
             val phase = json.optString("phase")
             val listening = phase.startsWith("我在听")
